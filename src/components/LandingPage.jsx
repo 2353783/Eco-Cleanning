@@ -341,7 +341,13 @@ export default function LandingPage({ onOpenAuth, canInstall, onInstall }) {
 
                   <div style={{ margin: '28px 0' }}>
                     <div style={{ fontSize: '2.5rem', fontWeight: 800, color: '#0F172A' }}>
-                      {b.price.toLocaleString()} <span style={{ fontSize: '1.05rem', fontWeight: 600, color: '#64748B' }}>FC / mois</span>
+                      {typeof b.price === 'number' ? (
+                        <>
+                          {b.price.toLocaleString()} <span style={{ fontSize: '1.05rem', fontWeight: 600, color: '#64748B' }}>FC / mois</span>
+                        </>
+                      ) : (
+                        b.priceFormatted
+                      )}
                     </div>
                     {/* Badge bien visible du nombre de passages par semaine */}
                     <div style={{

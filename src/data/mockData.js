@@ -64,8 +64,8 @@ export const BOUQUETS = [
   {
     id: 'grand',
     name: 'Grand Bouquet',
-    price: 40000,
-    priceFormatted: '40 000 FC / mois',
+    price: null,
+    priceFormatted: 'Contrat',
     passages: 'Passages quotidiens (6j/7)',
     description: 'Pour grandes parcelles multifamiliales, entreprises et résidences.',
     features: [

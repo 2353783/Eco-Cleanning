@@ -11,6 +11,7 @@ export default function AdminDashboard({
 }) {
   const [syncStatus, setSyncStatus] = useState(() => getSupabaseStatus());
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState('');
 
   useEffect(() => {
     let mounted = true;
@@ -28,9 +29,17 @@ export default function AdminDashboard({
 
   const handlePushToSupabase = async () => {
     setIsSyncingCloud(true);
+    setSyncFeedback('');
     try {
-      await syncAllToSupabase({ clients, agents, admins, passages, complaints });
+      const results = await syncAllToSupabase({ clients, agents, admins, passages, complaints });
+      const syncedCount = results.filter(r => r.supabaseSynced).length;
       setSyncStatus(getSupabaseStatus());
+      setSyncFeedback(
+        syncedCount === results.length
+          ? `✅ ${syncedCount}/${results.length} collections sauvegardées sur Supabase`
+          : `⚠️ ${syncedCount}/${results.length} collections synchronisées`
+      );
+      setTimeout(() => setSyncFeedback(''), 4000);
     } finally {
       setIsSyncingCloud(false);
     }
@@ -162,6 +171,11 @@ export default function AdminDashboard({
                 <RefreshCw size={12} /> {isSyncingCloud ? 'Synchronisation...' : 'Synchroniser vers Supabase'}
               </button>
             )}
+            {syncFeedback && (
+              <span style={{ fontSize: '0.76rem', fontWeight: 700, color: '#15803D' }}>
+                {syncFeedback}
+              </span>
+            )}
           </div>
         </div>
 
@@ -224,7 +238,7 @@ export default function AdminDashboard({
 
                   <div style={{ backgroundColor: '#F8FAF8', padding: '14px', borderRadius: '10px', fontSize: '0.88rem', marginBottom: '16px' }}>
                     <div>Opérateur Mobile Money: <strong>{p.provider}</strong></div>
-                    <div>Montant Transféré: <strong style={{ color: '#2E7D32' }}>{p.amount?.toLocaleString()} FC</strong></div>
+                    <div>Montant Transféré: <strong style={{ color: '#2E7D32' }}>{typeof p.amount === 'number' && p.amount > 0 ? `${p.amount.toLocaleString()} FC` : 'Contrat'}</strong></div>
                     <div>N° de Série Transaction: <code style={{ backgroundColor: '#E2E8F0', padding: '3px 8px', borderRadius: '4px', fontWeight: 700 }}>{p.serialNumber}</code></div>
                     <div>Date de Soumission: <strong>{p.date}</strong></div>
                     <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px dashed #CBD5E1', color: '#1B5E20', fontSize: '0.82rem', fontWeight: 600 }}>

@@ -66,7 +66,7 @@ if (fs.existsSync(dbPath)) {
   console.warn('⚠️ data/db.json non trouvé.');
 }
 
-// 3. Diagnostic Supabase
+// 3. Diagnostic Supabase (Lecture + Sauvegarde + Realtime)
 console.log('\n--- 3. Diagnostic Supabase ---');
 const env = loadEnvLocal();
 const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL || env.VITE_SUPABASE_URL || '';
@@ -79,7 +79,11 @@ if (!supabaseUrl || !supabaseKey) {
   console.log('• Clé configurée : Oui (Publishable Key)');
   try {
     const supabase = createClient(supabaseUrl, supabaseKey);
-    const { data, error } = await supabase.from('app_state').select('slice_key, timestamp');
+    const { data, error } = await supabase
+      .from('app_state')
+      .select('slice_key, data, timestamp')
+      .order('slice_key');
+
     if (error) {
       if (error.code === 'PGRST205') {
         console.warn('⚠️ Connexion Supabase OK, mais la table "public.app_state" n\'existe pas encore.');
@@ -88,7 +92,32 @@ if (!supabaseUrl || !supabaseKey) {
         console.warn(`⚠️ Réponse Supabase (${error.code || 'ERR'}): ${error.message}`);
       }
     } else {
-      console.log(`✅ Connexion Supabase PostgreSQL réussie ! (${data.length} collections synchronisées)`);
+      console.log(`✅ Lecture Supabase PostgreSQL réussie ! (${data.length} collections synchronisées)`);
+      data.forEach(row => {
+        const count = Array.isArray(row.data) ? row.data.length : 0;
+        console.log(`   - ${row.slice_key.padEnd(10)} : ${count} élément(s)`);
+      });
+
+      // Test de sauvegarde non destructif (mise à jour timestamp sur complaints)
+      const existingComplaints = data.find(r => r.slice_key === 'complaints')?.data || [];
+      const ts = Date.now();
+      const { error: saveErr } = await supabase
+        .from('app_state')
+        .upsert(
+          {
+            slice_key: 'complaints',
+            data: existingComplaints,
+            timestamp: ts,
+            updated_at: new Date(ts).toISOString()
+          },
+          { onConflict: 'slice_key' }
+        );
+
+      if (saveErr) {
+        console.warn(`⚠️ Test d'écriture/sauvegarde échoué: ${saveErr.message}`);
+      } else {
+        console.log('✅ Test de sauvegarde (UPSERT PostgreSQL) réussi !');
+      }
     }
   } catch (err) {
     console.warn('⚠️ Impossible de joindre Supabase depuis cet environnement:', err.message);

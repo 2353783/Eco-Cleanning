@@ -41,7 +41,39 @@ const isSupabaseConfigured = Boolean(supabase && supabaseConfig.isConfigured);
 let supabaseTableReady = false;
 let isSupabaseRealtimeSubscribed = false;
 let supabaseLastError = null;
+let lastSavedAt = null;
 let realtimeChannel = null;
+let inFlightWrites = 0;
+
+const latestTimestamps = {};
+const latestSerialized = {};
+
+function shouldApplyIncoming(sliceKey, data, timestamp) {
+  if (!SLICES.includes(sliceKey) || !Array.isArray(data)) return false;
+  const ts = Number(timestamp) || 0;
+  const prevTs = latestTimestamps[sliceKey] || 0;
+  if (ts > 0 && prevTs > 0 && ts < prevTs) {
+    return false;
+  }
+
+  let serialized = '';
+  try {
+    serialized = JSON.stringify(data);
+  } catch {
+    return true;
+  }
+
+  if (ts > prevTs) {
+    latestTimestamps[sliceKey] = ts;
+  }
+
+  if (latestSerialized[sliceKey] === serialized) {
+    return false;
+  }
+
+  latestSerialized[sliceKey] = serialized;
+  return true;
+}
 
 // ---------------------------------------------------------
 // 2. CANAUX DE DIFFUSION LOCALE ET INTER-ONGLETS
@@ -123,20 +155,25 @@ export async function fetchServerData() {
         supabaseTableReady = true;
         supabaseLastError = null;
 
-        if (rows.length > 0) {
+        if (rows.length > 0 && inFlightWrites === 0) {
           const db = { lastUpdated: 0 };
           rows.forEach(row => {
             if (SLICES.includes(row.slice_key) && Array.isArray(row.data)) {
-              db[row.slice_key] = row.data;
               const ts = Number(row.timestamp) || Date.now();
               if (ts > db.lastUpdated) db.lastUpdated = ts;
-              setStoredData(row.slice_key, row.data);
-              notifyListeners({ sliceKey: row.slice_key, data: row.data, timestamp: ts });
+              if (shouldApplyIncoming(row.slice_key, row.data, ts)) {
+                db[row.slice_key] = row.data;
+                setStoredData(row.slice_key, row.data);
+                notifyListeners({ sliceKey: row.slice_key, data: row.data, timestamp: ts });
+              } else {
+                db[row.slice_key] = getStoredData(row.slice_key, row.data);
+              }
             }
           });
           if (!db.lastUpdated) db.lastUpdated = Date.now();
           return db;
         }
+        return null;
       } else if (error) {
         supabaseTableReady = false;
         supabaseLastError = error.message || error.code || 'Erreur Supabase';
@@ -149,12 +186,16 @@ export async function fetchServerData() {
   }
 
   // Repli : Serveur local Node / Vite middleware (/api/data)
+  if (inFlightWrites > 0) return null;
   const localDb = await fetchLocalServerData();
   if (localDb) {
     SLICES.forEach(sliceKey => {
       if (Array.isArray(localDb[sliceKey])) {
-        setStoredData(sliceKey, localDb[sliceKey]);
-        notifyListeners({ sliceKey, data: localDb[sliceKey], timestamp: localDb.lastUpdated || Date.now() });
+        const ts = localDb.lastUpdated || Date.now();
+        if (shouldApplyIncoming(sliceKey, localDb[sliceKey], ts)) {
+          setStoredData(sliceKey, localDb[sliceKey]);
+          notifyListeners({ sliceKey, data: localDb[sliceKey], timestamp: ts });
+        }
       }
     });
     return localDb;
@@ -184,8 +225,10 @@ export function setupRealtimeStream() {
             const row = payload.new;
             if (row && SLICES.includes(row.slice_key) && Array.isArray(row.data)) {
               const ts = Number(row.timestamp) || Date.now();
-              setStoredData(row.slice_key, row.data);
-              notifyListeners({ sliceKey: row.slice_key, data: row.data, timestamp: ts });
+              if (shouldApplyIncoming(row.slice_key, row.data, ts)) {
+                setStoredData(row.slice_key, row.data);
+                notifyListeners({ sliceKey: row.slice_key, data: row.data, timestamp: ts });
+              }
             }
           }
         )
@@ -292,7 +335,14 @@ export async function broadcastStateUpdate(sliceKey, data) {
   // 1. Sauvegarde locale synchrone immédiate
   setStoredData(sliceKey, data);
 
-  const payload = { sliceKey, data, timestamp: Date.now() };
+  const nowTs = Date.now();
+  const payload = { sliceKey, data, timestamp: nowTs };
+  latestTimestamps[sliceKey] = nowTs;
+  try {
+    latestSerialized[sliceKey] = JSON.stringify(data);
+  } catch {
+    // ignore serialization error
+  }
 
   // 2. Notification locale instantanée (même appareil / autres onglets)
   notifyListeners(payload);
@@ -315,6 +365,7 @@ export async function broadcastStateUpdate(sliceKey, data) {
 
   // 3. Synchronisation vers Supabase Cloud (PostgreSQL)
   if (isSupabaseConfigured && supabase) {
+    inFlightWrites += 1;
     try {
       const { error } = await supabase
         .from('app_state')
@@ -331,6 +382,7 @@ export async function broadcastStateUpdate(sliceKey, data) {
       if (!error) {
         supabaseTableReady = true;
         supabaseLastError = null;
+        lastSavedAt = payload.timestamp;
         supabaseSynced = true;
       } else {
         supabaseLastError = error.message || error.code;
@@ -339,6 +391,8 @@ export async function broadcastStateUpdate(sliceKey, data) {
     } catch (err) {
       supabaseLastError = err.message;
       console.warn('[Supabase sync error]:', err);
+    } finally {
+      inFlightWrites = Math.max(0, inFlightWrites - 1);
     }
   }
 
@@ -402,6 +456,7 @@ export function getSupabaseStatus() {
       tableReady: true,
       realtimeActive: Boolean(isSupabaseRealtimeSubscribed),
       projectUrl: supabaseConfig.url,
+      lastSavedAt,
       engine: 'Supabase Cloud (PostgreSQL + Realtime)',
       statusLabel: isSupabaseRealtimeSubscribed
         ? '🟢 Connecté à Supabase Cloud (Temps Réel Actif)'

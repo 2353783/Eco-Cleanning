@@ -91,7 +91,7 @@ export default function ClientDashboard({ client, onUpdateClient, passages, onAd
     onAddPayment({
       bouquetId: b.id,
       bouquetName: b.name,
-      amount: b.price,
+      amount: typeof b.price === 'number' ? b.price : null,
       provider: paymentProvider,
       serialNumber,
       proofUrl: proofPreview
@@ -483,7 +483,9 @@ export default function ClientDashboard({ client, onUpdateClient, passages, onAd
                           <td style={{ padding: '10px', fontWeight: 600 }}>{p.date}</td>
                           <td style={{ padding: '10px' }}>{p.provider}</td>
                           <td style={{ padding: '10px' }}><code style={{ backgroundColor: '#E2E8F0', padding: '2px 6px', borderRadius: '4px' }}>{p.serialNumber}</code></td>
-                          <td style={{ padding: '10px', fontWeight: 700, color: '#2E7D32' }}>{p.amount?.toLocaleString()} FC</td>
+                          <td style={{ padding: '10px', fontWeight: 700, color: '#2E7D32' }}>
+                            {typeof p.amount === 'number' && p.amount > 0 ? `${p.amount.toLocaleString()} FC` : 'Contrat'}
+                          </td>
                           <td style={{ padding: '10px', fontWeight: 600, color: '#475569' }}>
                             {p.startDate ? `${p.startDate} ➔ ${p.endDate}` : 'En attente de validation'}
                           </td>

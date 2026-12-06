@@ -1,4 +1,4 @@
-const CACHE_NAME = 'eco-clean-v3';
+const CACHE_NAME = 'eco-clean-v4';
 
 const STATIC_ASSETS = [
   '/',
