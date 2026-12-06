@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import Logo from "./Logo";
 import { VILLES_RDC } from "../data/mockData";
 import { Eye, EyeOff, AlertCircle, Phone, Lock, User, MapPin, ArrowLeft } from "lucide-react";
