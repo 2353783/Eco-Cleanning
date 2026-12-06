@@ -7,16 +7,16 @@ import AdminDashboard from './components/AdminDashboard';
 import AuthModal from './components/AuthModal';
 import PWAInstallPrompt from './components/PWAInstallPrompt';
 
-import { 
-  INITIAL_CLIENTS, 
-  INITIAL_AGENTS, 
-  INITIAL_PASSAGES, 
+import {
+  INITIAL_CLIENTS,
+  INITIAL_AGENTS,
+  INITIAL_PASSAGES,
   INITIAL_COMPLAINTS,
   INITIAL_ADMINS
 } from './data/mockData';
 
-import { 
-  broadcastStateUpdate, 
+import {
+  mutateCloudSlice,
   subscribeToRealtimeSync,
   fetchServerData,
   getStoredData,
@@ -27,6 +27,9 @@ const normalizePhone = (p) => {
   if (!p) return '';
   let str = String(p).replace(/[\s().-]/g, '');
   str = str.replace(/^(\+243|00243|\+242|00242)/, '');
+  if (/^(243|242)\d{7,}$/.test(str)) {
+    str = str.substring(3);
+  }
   if (str.startsWith('0')) {
     str = str.substring(1);
   }
@@ -57,7 +60,6 @@ export default function App() {
 
   // Real-time synchronization across Client, Agent, Admin profiles and browser tabs
   useEffect(() => {
-    // 1. Charger immédiatement les données les plus fraîches du serveur dès l'ouverture de l'application
     fetchServerData().then(db => {
       if (db) {
         if (Array.isArray(db.clients)) setClients(db.clients);
@@ -70,479 +72,526 @@ export default function App() {
 
     const unsubscribe = subscribeToRealtimeSync(({ sliceKey, data }) => {
       if (!data) return;
-      if (sliceKey === 'clients') {
-        setClients(data);
-        if (activeClientId) {
-          const fresh = data.find(c => c.id === activeClientId);
-          if (fresh) {
-            setCurrentUser(fresh);
-            setStoredData('current_user', fresh);
-          }
-        }
-      }
-      if (sliceKey === 'agents') {
-        setAgents(data);
-        if (activeAgentId) {
-          const fresh = data.find(a => a.id === activeAgentId);
-          if (fresh) {
-            setCurrentUser(fresh);
-            setStoredData('current_user', fresh);
-          }
-        }
-      }
-      if (sliceKey === 'admins') {
-        setAdmins(data);
-      }
-      if (sliceKey === 'passages') {
-        setPassages(data);
-      }
-      if (sliceKey === 'complaints') {
-        setComplaints(data);
-      }
-    });
+        if (sliceKey === 'clients') setClients(data);
+        if (sliceKey === 'agents') setAgents(data);
+        if (sliceKey === 'admins') setAdmins(data);
+        if (sliceKey === 'passages') setPassages(data);
+        if (sliceKey === 'complaints') setComplaints(data);
+      });
     return () => unsubscribe();
-  }, [activeClientId, activeAgentId]);
+  }, []);
 
-  const activeClient = clients.find(c => c.id === activeClientId) || currentUser || clients[0];
-  const activeAgent = agents.find(a => a.id === activeAgentId) || currentUser || agents[0];
-
+  // Keep currentUser synced with fresh cloud updates for active Client / Agent / Admin
   useEffect(() => {
-    if (currentRole) {
-      setStoredData('current_role', currentRole);
+    if (currentRole === 'client' && activeClientId) {
+      const fresh = clients.find(c => c.id === activeClientId);
+      if (fresh) {
+        setCurrentUser(fresh);
+        setStoredData('current_user', fresh);
+      }
+      } else if (currentRole === 'agent' && activeAgentId) {
+        const fresh = agents.find(a => a.id === activeAgentId);
+        if (fresh) {
+          setCurrentUser(fresh);
+          setStoredData('current_user', fresh);
+        }
+        } else if (currentRole === 'admin' && currentUser?.id) {
+          const fresh = admins.find(a => a.id === currentUser.id);
+          if (fresh) {
+            setCurrentUser(fresh);
+            setStoredData('current_user', fresh);
+          }
     }
-  }, [currentRole]);
+  }, [clients, agents, admins, activeClientId, activeAgentId, currentRole, currentUser?.id]);
 
-  const handleSetRole = (role) => {
-    setCurrentRole(role);
-    setStoredData('current_role', role);
+const activeClient = clients.find(c => c.id === activeClientId) || currentUser || clients[0];
+const activeAgent = agents.find(a => a.id === activeAgentId) || currentUser || agents[0];
+
+useEffect(() => {
+  if (currentRole) {
+    setStoredData('current_role', currentRole);
+  }
+}, [currentRole]);
+
+const handleSetRole = (role) => {
+  setCurrentRole(role);
+  setStoredData('current_role', role);
+};
+
+const handleOpenAuth = (mode = 'login', bouquetId = null) => {
+  setAuthModalMode(mode);
+  setSelectedBouquetId(bouquetId);
+  setIsAuthOpen(true);
+};
+
+const handleLogout = () => {
+  handleSetRole('public');
+  setCurrentUser(null);
+  setStoredData('current_user', null);
+  setActiveClientId(null);
+  setStoredData('active_client_id', null);
+  setActiveAgentId(null);
+  setStoredData('active_agent_id', null);
+  setSelectedBouquetId(null);
+};
+
+const handleLoginSuccess = async (role, formData, onError) => {
+  const cleanPhone = normalizePhone(formData.phone);
+  const rawPhone = formData.phone ? formData.phone.trim() : '';
+
+  const matchPhone = (stored) =>
+    Boolean((cleanPhone && normalizePhone(stored) === cleanPhone) || (rawPhone && stored?.trim() === rawPhone));
+
+  // ─── INSCRIPTION client ───────────────────────────────────────────
+  if (role === 'register') {
+    const newClient = {
+      id: `cli-${Date.now()}`,
+      name: formData.name.trim(),
+      phone: rawPhone,
+      password: formData.password,
+      ville: formData.ville || 'Kinshasa',
+      commune: formData.commune || '',
+      quartier: formData.quartier || '',
+      avenue: formData.avenue || 'Avenue Principale',
+      parcelleNo: formData.parcelleNo || 'N° 1',
+      bouquetId: selectedBouquetId || 'moyen',
+      bouquetName: selectedBouquetId === 'petit' ? 'Petit Bouquet' : selectedBouquetId === 'grand' ? 'Grand Bouquet' : 'Moyen Bouquet',
+      status: 'En attente',
+      subscriptionStartDate: null,
+      subscriptionExpires: null,
+      paymentHistory: []
+    };
+
+    let duplicateDetected = false;
+    const { data: updatedClients, saveResult } = await mutateCloudSlice('clients', clients, (latestClients) => {
+      if (latestClients.some(c => matchPhone(c.phone))) {
+        duplicateDetected = true;
+        return latestClients;
+      }
+      return [newClient, ...latestClients.filter(c => c.id !== newClient.id)];
+    });
+
+    setClients(updatedClients);
+
+    if (duplicateDetected) {
+      onError('Un compte client existe déjà avec ce numéro de téléphone. Veuillez vous connecter.');
+      return;
+    }
+
+    if (saveResult?.supabaseError && !saveResult?.supabaseSynced) {
+      console.warn('[Register] Sauvegarde cloud en attente:', saveResult.supabaseError);
+    }
+
+    setActiveClientId(newClient.id);
+    setStoredData('active_client_id', newClient.id);
+    setCurrentUser(newClient);
+    setStoredData('current_user', newClient);
+    setCurrentRole('client');
+    setStoredData('current_role', 'client');
+    setIsAuthOpen(false);
+    return;
+  }
+
+  // ─── CONNEXION automatique : charger les comptes frais puis chercher Client → Agent → Admin ─
+  const pwd = formData.password;
+  let currentClients = clients;
+  let currentAgents = agents;
+  let currentAdmins = admins;
+
+  const freshDb = await fetchServerData();
+  if (freshDb) {
+    if (Array.isArray(freshDb.clients)) {
+      currentClients = freshDb.clients;
+      setClients(freshDb.clients);
+    }
+    if (Array.isArray(freshDb.agents)) {
+      currentAgents = freshDb.agents;
+      setAgents(freshDb.agents);
+    }
+    if (Array.isArray(freshDb.admins)) {
+      currentAdmins = freshDb.admins;
+      setAdmins(freshDb.admins);
+    }
+  }
+
+  // 1. Client ?
+  const foundClient = currentClients.find(c => matchPhone(c.phone) && c.password === pwd);
+  if (foundClient) {
+    setActiveClientId(foundClient.id);
+    setStoredData('active_client_id', foundClient.id);
+    setCurrentUser(foundClient);
+    setStoredData('current_user', foundClient);
+    setCurrentRole('client');
+    setStoredData('current_role', 'client');
+    setIsAuthOpen(false);
+    return;
+  }
+
+  // 2. Agent ?
+  const foundAgent = currentAgents.find(a => matchPhone(a.phone) && a.password === pwd);
+  if (foundAgent) {
+    setActiveAgentId(foundAgent.id);
+    setStoredData('active_agent_id', foundAgent.id);
+    setCurrentUser(foundAgent);
+    setStoredData('current_user', foundAgent);
+    setCurrentRole('agent');
+    setStoredData('current_role', 'agent');
+    setIsAuthOpen(false);
+    return;
+  }
+
+  // 3. Admin ?
+  const foundAdmin = currentAdmins.find(a => matchPhone(a.phone) && a.password === pwd);
+  if (foundAdmin) {
+    setCurrentUser(foundAdmin);
+    setStoredData('current_user', foundAdmin);
+    setCurrentRole('admin');
+    setStoredData('current_role', 'admin');
+    setIsAuthOpen(false);
+    return;
+  }
+
+  // Aucun compte trouvé
+  onError('Numéro de téléphone ou mot de passe incorrect. Vérifiez vos informations.');
+};
+
+  const handleAddAgent = async (newAgent) => {
+    const cleanPhone = normalizePhone(newAgent.phone);
+    let duplicate = false;
+    const { data: updatedAgents, saveResult } = await mutateCloudSlice('agents', agents, (latestAgents) => {
+      if (latestAgents.some(a => cleanPhone && normalizePhone(a.phone) === cleanPhone)) {
+        duplicate = true;
+        return latestAgents;
+      }
+      return [newAgent, ...latestAgents.filter(a => a.id !== newAgent.id)];
+    });
+    setAgents(updatedAgents);
+    return { duplicate, saveResult };
   };
 
-  const handleOpenAuth = (mode = 'login', bouquetId = null) => {
-    setAuthModalMode(mode);
-    setSelectedBouquetId(bouquetId);
-    setIsAuthOpen(true);
-  };
+    const handleDeleteAgent = async (agentId) => {
+      const { data: updatedAgents } = await mutateCloudSlice('agents', agents, (latestAgents) =>
+        latestAgents.filter(a => a.id !== agentId)
+      );
+      setAgents(updatedAgents);
+    };
 
-  const handleLogout = () => {
-    handleSetRole('public');
-    setCurrentUser(null);
-    setStoredData('current_user', null);
-    setActiveClientId(null);
-    setStoredData('active_client_id', null);
-    setActiveAgentId(null);
-    setStoredData('active_agent_id', null);
-    setSelectedBouquetId(null);
-  };
-
-  const handleLoginSuccess = async (role, formData, onError) => {
-    // ─── INSCRIPTION client ───────────────────────────────────────────
-    if (role === 'register') {
-      let baseClients = clients;
-      const freshDb = await fetchServerData();
-      if (freshDb && Array.isArray(freshDb.clients)) baseClients = freshDb.clients;
-
-      const newClient = {
-        id: `cli-${Date.now()}`,
-        name: formData.name.trim(),
-        phone: formData.phone.trim(),
-        password: formData.password,
-        ville: formData.ville || 'Kinshasa',
-        commune: formData.commune || '',
-        quartier: formData.quartier || '',
-        avenue: formData.avenue || 'Avenue Principale',
-        parcelleNo: formData.parcelleNo || 'N° 1',
-        bouquetId: selectedBouquetId || 'moyen',
-        bouquetName: selectedBouquetId === 'petit' ? 'Petit Bouquet' : selectedBouquetId === 'grand' ? 'Grand Bouquet' : 'Moyen Bouquet',
-        status: 'En attente',
-        subscriptionStartDate: null,
-        subscriptionExpires: null,
-        paymentHistory: []
+      const handleAddAdmin = async (newAdmin) => {
+        const cleanPhone = normalizePhone(newAdmin.phone);
+        let duplicate = false;
+        const { data: updatedAdmins, saveResult } = await mutateCloudSlice('admins', admins, (latestAdmins) => {
+          if (latestAdmins.some(a => cleanPhone && normalizePhone(a.phone) === cleanPhone)) {
+            duplicate = true;
+            return latestAdmins;
+          }
+          return [newAdmin, ...latestAdmins.filter(a => a.id !== newAdmin.id)];
+        });
+        setAdmins(updatedAdmins);
+        return { duplicate, saveResult };
       };
 
-      const updatedClients = [newClient, ...baseClients.filter(c => c.id !== newClient.id)];
-      setClients(updatedClients);
-      await broadcastStateUpdate('clients', updatedClients);
+          const handleDeleteAdmin = async (adminId) => {
+            let blockedLast = false;
+            const { data: updatedAdmins } = await mutateCloudSlice('admins', admins, (latestAdmins) => {
+              if (latestAdmins.length <= 1) {
+                blockedLast = true;
+                return latestAdmins;
+              }
+              return latestAdmins.filter(a => a.id !== adminId);
+            });
+            if (blockedLast) {
+              alert("Impossible de supprimer le dernier administrateur principal.");
+              return;
+            }
+            setAdmins(updatedAdmins);
+          };
 
-      setActiveClientId(newClient.id);
-      setStoredData('active_client_id', newClient.id);
-      setCurrentUser(newClient);
-      setStoredData('current_user', newClient);
-      setCurrentRole('client');
-      setStoredData('current_role', 'client');
-      setIsAuthOpen(false);
-      return;
-    }
+            const handleDeleteClient = async (clientId) => {
+              const { data: updatedClients } = await mutateCloudSlice('clients', clients, (latestClients) =>
+                latestClients.filter(c => c.id !== clientId)
+              );
+              setClients(updatedClients);
+            };
 
-    // ─── CONNEXION automatique : chercher dans client → agent → admin ─
-    const cleanPhone = normalizePhone(formData.phone);
-    const rawPhone = formData.phone ? formData.phone.trim() : '';
-    const pwd = formData.password;
+              // Handlers for state mutations across roles with cloud-first persistence
+              const handleUpdateClient = async (updatedData) => {
+                const targetId = activeClientId || currentUser?.id;
+                const { data: updatedClients } = await mutateCloudSlice('clients', clients, (latestClients) =>
+                  latestClients.map(c => c.id === targetId ? { ...c, ...updatedData } : c)
+                );
+                setClients(updatedClients);
 
-    const matchPhone = (stored) =>
-      normalizePhone(stored) === cleanPhone || stored?.trim() === rawPhone;
+                const updatedUser = { ...(currentUser || {}), ...updatedData };
+                setCurrentUser(updatedUser);
+                setStoredData('current_user', updatedUser);
+              };
 
-    // Charger les données fraîches du serveur une seule fois
-    let freshDb = null;
-    const tryFresh = async () => {
-      if (!freshDb) freshDb = await fetchServerData();
-      return freshDb;
-    };
+                const handleAddPayment = async (paymentObj) => {
+                  const todayStr = new Date().toISOString().split('T')[0];
+                  const newPayment = {
+                    id: `pay-${Date.now()}`,
+                    date: todayStr,
+                    startDate: null,
+                    endDate: null,
+                    ...paymentObj,
+                    status: 'En attente'
+                  };
 
-    // 1. Client ?
-    let foundClient = clients.find(c => matchPhone(c.phone) && c.password === pwd);
-    if (!foundClient) {
-      const db = await tryFresh();
-      if (db?.clients) { setClients(db.clients); foundClient = db.clients.find(c => matchPhone(c.phone) && c.password === pwd); }
-    }
-    if (foundClient) {
-      setActiveClientId(foundClient.id);
-      setStoredData('active_client_id', foundClient.id);
-      setCurrentUser(foundClient);
-      setStoredData('current_user', foundClient);
-      setCurrentRole('client');
-      setStoredData('current_role', 'client');
-      setIsAuthOpen(false);
-      return;
-    }
+                  const targetId = activeClientId || currentUser?.id;
+                  const { data: updatedClients } = await mutateCloudSlice('clients', clients, (latestClients) =>
+                    latestClients.map(c => {
+                      if (c.id === targetId) {
+                        return {
+                          ...c,
+                          status: 'En attente de validation Admin',
+                          bouquetId: paymentObj.bouquetId,
+                          bouquetName: paymentObj.bouquetName,
+                          paymentHistory: [newPayment, ...(c.paymentHistory || [])]
+                        };
+                      }
+                      return c;
+                    })
+                  );
 
-    // 2. Agent ?
-    let foundAgent = agents.find(a => matchPhone(a.phone) && a.password === pwd);
-    if (!foundAgent) {
-      const db = await tryFresh();
-      if (db?.agents) { setAgents(db.agents); foundAgent = db.agents.find(a => matchPhone(a.phone) && a.password === pwd); }
-    }
-    if (foundAgent) {
-      setActiveAgentId(foundAgent.id);
-      setStoredData('active_agent_id', foundAgent.id);
-      setCurrentUser(foundAgent);
-      setStoredData('current_user', foundAgent);
-      setCurrentRole('agent');
-      setStoredData('current_role', 'agent');
-      setIsAuthOpen(false);
-      return;
-    }
+                  setClients(updatedClients);
+                };
 
-    // 3. Admin ?
-    let foundAdmin = admins.find(a => matchPhone(a.phone) && a.password === pwd);
-    if (!foundAdmin) {
-      const db = await tryFresh();
-      if (db?.admins) { setAdmins(db.admins); foundAdmin = db.admins.find(a => matchPhone(a.phone) && a.password === pwd); }
-    }
-    if (foundAdmin) {
-      setCurrentUser(foundAdmin);
-      setStoredData('current_user', foundAdmin);
-      setCurrentRole('admin');
-      setStoredData('current_role', 'admin');
-      setIsAuthOpen(false);
-      return;
-    }
+                  const handleValidatePayment = async (clientId, paymentId) => {
+                    const today = new Date();
+                    const startDateStr = today.toISOString().split('T')[0];
 
-    // Aucun compte trouvé
-    onError('Numéro de téléphone ou mot de passe incorrect. Vérifiez vos informations.');
+                    const endDateObj = new Date(today);
+                    endDateObj.setDate(endDateObj.getDate() + 30);
+                    const endDateStr = endDateObj.toISOString().split('T')[0];
+
+                    let targetClient = null;
+
+                        const { data: updatedClients } = await mutateCloudSlice('clients', clients, (latestClients) =>
+                          latestClients.map(c => {
+                            if (c.id === clientId) {
+                              const updatedHistory = (c.paymentHistory || []).map(p => {
+                                if (p.id === paymentId) {
+                                  return {
+                                    ...p,
+                                    status: 'Validé',
+                                    startDate: startDateStr,
+                                    endDate: endDateStr
+                                  };
+                                }
+                                return p;
+                              });
+
+                        const nextClient = {
+                          ...c,
+                          status: 'Actif',
+                          subscriptionStartDate: startDateStr,
+                          subscriptionExpires: endDateStr,
+                          paymentHistory: updatedHistory
+                        };
+                        targetClient = nextClient;
+                        return nextClient;
+                      }
+                      return c;
+                    })
+    );
+
+setClients(updatedClients);
+
+// Auto-create upcoming passage for this client if none active
+if (targetClient) {
+    const { data: updatedPassages } = await mutateCloudSlice('passages', passages, (latestPassages) => {
+      const hasUpcoming = latestPassages.some(p => p.clientId === clientId && p.status === 'Planifié');
+      if (hasUpcoming) return latestPassages;
+
+      const assignedAgent = agents.find(a =>
+        a.quartiersAssigned && (
+          a.quartiersAssigned.includes(targetClient.commune) ||
+          a.quartiersAssigned.includes(targetClient.quartier) ||
+          a.quartiersAssigned.includes(targetClient.ville)
+        )
+      ) || agents[0];
+
+      const newPassage = {
+        id: `pas-${Date.now()}`,
+        clientId: targetClient.id,
+        clientName: targetClient.name,
+        ville: targetClient.ville || 'Kinshasa',
+        commune: targetClient.commune || 'Commune',
+        quartier: targetClient.quartier || 'Quartier',
+        avenue: targetClient.avenue || 'Avenue',
+        parcelleNo: targetClient.parcelleNo || 'N° 1',
+        agentId: assignedAgent ? assignedAgent.id : 'agt-1',
+        agentName: assignedAgent ? assignedAgent.name : 'KAPUKU Alain',
+        tricycleNo: assignedAgent ? assignedAgent.tricycleNo : 'Tricycle EcoClean #01',
+        date: startDateStr,
+        timeSlot: '08:00 - 11:30',
+        status: 'Planifié',
+        completedAt: null,
+        agentNote: null,
+        clientRating: null,
+        clientFeedback: null
+      };
+        return [newPassage, ...latestPassages];
+  });
+  setPassages(updatedPassages);
+}
   };
 
-  const handleAddAgent = (newAgent) => {
-    const updatedAgents = [newAgent, ...agents];
-    setAgents(updatedAgents);
-    broadcastStateUpdate('agents', updatedAgents);
+  const handleConfirmPassage = async (passageId, agentNote) => {
+    const { data: updatedPassages } = await mutateCloudSlice('passages', passages, (latestPassages) =>
+      latestPassages.map(p => {
+        if (p.id === passageId) {
+          return {
+            ...p,
+            status: 'Ramassé',
+            completedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            agentNote
+          };
+        }
+        return p;
+      })
+    );
+
+    setPassages(updatedPassages);
   };
 
-  const handleDeleteAgent = (agentId) => {
-    const updatedAgents = agents.filter(a => a.id !== agentId);
-    setAgents(updatedAgents);
-    broadcastStateUpdate('agents', updatedAgents);
-  };
-
-  const handleAddAdmin = (newAdmin) => {
-    const updatedAdmins = [newAdmin, ...admins];
-    setAdmins(updatedAdmins);
-    broadcastStateUpdate('admins', updatedAdmins);
-  };
-
-  const handleDeleteAdmin = (adminId) => {
-    if (admins.length <= 1) {
-      alert("Impossible de supprimer le dernier administrateur principal.");
-      return;
-    }
-    const updatedAdmins = admins.filter(a => a.id !== adminId);
-    setAdmins(updatedAdmins);
-    broadcastStateUpdate('admins', updatedAdmins);
-  };
-
-  const handleDeleteClient = (clientId) => {
-    const updatedClients = clients.filter(c => c.id !== clientId);
-    setClients(updatedClients);
-    broadcastStateUpdate('clients', updatedClients);
-  };
-
-  // Handlers for state mutations across roles with real-time sync & persistent storage
-  const handleUpdateClient = (updatedData) => {
-    const targetId = activeClientId || currentUser?.id;
-    const updatedClients = clients.map(c => c.id === targetId ? { ...c, ...updatedData } : c);
-    setClients(updatedClients);
-    broadcastStateUpdate('clients', updatedClients);
-
-    const updatedUser = { ...(currentUser || {}), ...updatedData };
-    setCurrentUser(updatedUser);
-    setStoredData('current_user', updatedUser);
-  };
-
-  const handleAddPayment = (paymentObj) => {
-    const todayStr = new Date().toISOString().split('T')[0];
-    const newPayment = {
-      id: `pay-${Date.now()}`,
-      date: todayStr,
-      startDate: null,
-      endDate: null,
-      ...paymentObj,
-      status: 'En attente'
-    };
-
-    const targetId = activeClientId || currentUser?.id;
-    const updatedClients = clients.map(c => {
-      if (c.id === targetId) {
-        return {
-          ...c,
-          status: 'En attente de validation Admin',
-          bouquetId: paymentObj.bouquetId,
-          bouquetName: paymentObj.bouquetName,
-          paymentHistory: [newPayment, ...(c.paymentHistory || [])]
-        };
-      }
-      return c;
-    });
-
-    setClients(updatedClients);
-    broadcastStateUpdate('clients', updatedClients);
-  };
-
-  const handleValidatePayment = (clientId, paymentId) => {
-    const today = new Date();
-    const startDateStr = today.toISOString().split('T')[0];
-    
-    const endDateObj = new Date(today);
-    endDateObj.setDate(endDateObj.getDate() + 30);
-    const endDateStr = endDateObj.toISOString().split('T')[0];
-
-    const targetClient = clients.find(c => c.id === clientId);
-
-    const updatedClients = clients.map(c => {
-      if (c.id === clientId) {
-        const updatedHistory = (c.paymentHistory || []).map(p => {
-          if (p.id === paymentId) {
-            return { 
-              ...p, 
-              status: 'Validé',
-              startDate: startDateStr,
-              endDate: endDateStr
+    const handleRateAgent = async (passageId, rating, feedback) => {
+      let affectedAgentId = null;
+      const { data: updatedPassages } = await mutateCloudSlice('passages', passages, (latestPassages) =>
+        latestPassages.map(p => {
+          if (p.id === passageId) {
+            affectedAgentId = p.agentId;
+            return {
+              ...p,
+              clientRating: rating,
+              clientFeedback: feedback
             };
           }
           return p;
-        });
+        })
+      );
 
-        return {
-          ...c,
-          status: 'Actif',
-          subscriptionStartDate: startDateStr,
-          subscriptionExpires: endDateStr,
-          paymentHistory: updatedHistory
-        };
+      setPassages(updatedPassages);
+
+      if (affectedAgentId) {
+        const { data: updatedAgents } = await mutateCloudSlice('agents', agents, (latestAgents) =>
+          latestAgents.map(a => {
+            if (a.id === affectedAgentId) {
+              const currentCount = a.ratingsCount || 0;
+              const currentAvg = a.ratingAvg || 5.0;
+              const newCount = currentCount + 1;
+              const newAvg = Number(((currentAvg * currentCount + rating) / newCount).toFixed(1));
+              return { ...a, ratingAvg: newAvg, ratingsCount: newCount };
+            }
+            return a;
+          })
+        );
+        setAgents(updatedAgents);
       }
-      return c;
-    });
-
-    setClients(updatedClients);
-    broadcastStateUpdate('clients', updatedClients);
-
-    // Auto-create upcoming passage for this client if none active
-    if (targetClient) {
-      const hasUpcoming = passages.some(p => p.clientId === clientId && p.status === 'Planifié');
-      if (!hasUpcoming) {
-        const assignedAgent = agents.find(a => 
-          a.quartiersAssigned && (
-            a.quartiersAssigned.includes(targetClient.commune) ||
-            a.quartiersAssigned.includes(targetClient.quartier) ||
-            a.quartiersAssigned.includes(targetClient.ville)
-          )
-        ) || agents[0];
-
-        const newPassage = {
-          id: `pas-${Date.now()}`,
-          clientId: targetClient.id,
-          clientName: targetClient.name,
-          ville: targetClient.ville || 'Kinshasa',
-          commune: targetClient.commune || 'Commune',
-          quartier: targetClient.quartier || 'Quartier',
-          avenue: targetClient.avenue || 'Avenue',
-          parcelleNo: targetClient.parcelleNo || 'N° 1',
-          agentId: assignedAgent ? assignedAgent.id : 'agt-1',
-          agentName: assignedAgent ? assignedAgent.name : 'KAPUKU Alain',
-          tricycleNo: assignedAgent ? assignedAgent.tricycleNo : 'Tricycle EcoClean #01',
-          date: startDateStr,
-          timeSlot: '08:00 - 11:30',
-          status: 'Planifié',
-          completedAt: null,
-          agentNote: null,
-          clientRating: null,
-          clientFeedback: null
-        };
-        const updatedPassages = [newPassage, ...passages];
-        setPassages(updatedPassages);
-        broadcastStateUpdate('passages', updatedPassages);
-      }
-    }
-  };
-
-  const handleConfirmPassage = (passageId, agentNote) => {
-    const updatedPassages = passages.map(p => {
-      if (p.id === passageId) {
-        return {
-          ...p,
-          status: 'Ramassé',
-          completedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          agentNote
-        };
-      }
-      return p;
-    });
-
-    setPassages(updatedPassages);
-    broadcastStateUpdate('passages', updatedPassages);
-  };
-
-  const handleRateAgent = (passageId, rating, feedback) => {
-    let affectedAgentId = null;
-    const updatedPassages = passages.map(p => {
-      if (p.id === passageId) {
-        affectedAgentId = p.agentId;
-        return {
-          ...p,
-          clientRating: rating,
-          clientFeedback: feedback
-        };
-      }
-      return p;
-    });
-
-    setPassages(updatedPassages);
-    broadcastStateUpdate('passages', updatedPassages);
-
-    if (affectedAgentId) {
-      const updatedAgents = agents.map(a => {
-        if (a.id === affectedAgentId) {
-          const currentCount = a.ratingsCount || 0;
-          const currentAvg = a.ratingAvg || 5.0;
-          const newCount = currentCount + 1;
-          const newAvg = Number(((currentAvg * currentCount + rating) / newCount).toFixed(1));
-          return { ...a, ratingAvg: newAvg, ratingsCount: newCount };
-        }
-        return a;
-      });
-      setAgents(updatedAgents);
-      broadcastStateUpdate('agents', updatedAgents);
-    }
-  };
-
-  const handleSubmitComplaint = (complaintData) => {
-    const curClient = activeClient || currentUser;
-    const newComplaint = {
-      id: `rec-${Date.now()}`,
-      clientId: curClient?.id || 'cli-1',
-      clientName: curClient?.name || 'Client Eco Clean',
-      phone: curClient?.phone || '',
-      quartier: curClient?.quartier || '',
-      avenue: curClient ? `${curClient.avenue} ${curClient.parcelleNo}` : '',
-      agentAssigned: 'KAPUKU Alain',
-      date: new Date().toISOString().split('T')[0],
-      ...complaintData,
-      status: 'En cours de traitement'
     };
 
-    const updatedComplaints = [newComplaint, ...complaints];
-    setComplaints(updatedComplaints);
-    broadcastStateUpdate('complaints', updatedComplaints);
-  };
+      const handleSubmitComplaint = async (complaintData) => {
+        const curClient = activeClient || currentUser;
+        const newComplaint = {
+          id: `rec-${Date.now()}`,
+          clientId: curClient?.id || 'cli-1',
+          clientName: curClient?.name || 'Client Eco Clean',
+          phone: curClient?.phone || '',
+          quartier: curClient?.quartier || '',
+          avenue: curClient ? `${curClient.avenue} ${curClient.parcelleNo}` : '',
+          agentAssigned: 'KAPUKU Alain',
+          date: new Date().toISOString().split('T')[0],
+          ...complaintData,
+          status: 'En cours de traitement'
+        };
 
-  const handleResolveComplaint = (complaintId) => {
-    const updatedComplaints = complaints.map(c => c.id === complaintId ? { ...c, status: 'Résolu' } : c);
-    setComplaints(updatedComplaints);
-    broadcastStateUpdate('complaints', updatedComplaints);
-  };
+        const { data: updatedComplaints } = await mutateCloudSlice('complaints', complaints, (latestComplaints) =>
+          [newComplaint, ...latestComplaints]
+        );
+        setComplaints(updatedComplaints);
+      };
 
-  return (
-    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
-      
-      {/* Top Navbar Header */}
-      <Navbar 
-        currentUser={currentUser}
-        currentRole={currentRole} 
-        onLogout={handleLogout}
-        onOpenAuth={handleOpenAuth}
-        canInstall={pwaTrigger?.canInstall}
-        onInstall={pwaTrigger?.triggerInstall}
-      />
+        const handleResolveComplaint = async (complaintId) => {
+          const { data: updatedComplaints } = await mutateCloudSlice('complaints', complaints, (latestComplaints) =>
+            latestComplaints.map(c => c.id === complaintId ? { ...c, status: 'Résolu' } : c)
+          );
+          setComplaints(updatedComplaints);
+        };
 
-      {/* Main View Router with Animated Page Transition */}
-      <main key={currentRole} className="page-transition-enter" style={{ flex: 1 }}>
-        {currentRole === 'public' && (
-          <LandingPage 
-            onSelectRole={handleSetRole} 
-            onOpenAuth={handleOpenAuth}
-            passages={passages}
-            canInstall={pwaTrigger?.canInstall}
-            onInstall={pwaTrigger?.triggerInstall}
-          />
-        )}
+        return (
+          <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
 
-        {currentRole === 'client' && (
-          <ClientDashboard 
-            client={activeClient}
-            onUpdateClient={handleUpdateClient}
-            passages={passages}
-            onAddPayment={handleAddPayment}
-            onRateAgent={handleRateAgent}
-            onSubmitComplaint={handleSubmitComplaint}
-          />
-        )}
+            {/* Top Navbar Header */}
+            <Navbar
+              currentUser={currentUser}
+              currentRole={currentRole}
+              onLogout={handleLogout}
+              onOpenAuth={handleOpenAuth}
+              canInstall={pwaTrigger?.canInstall}
+              onInstall={pwaTrigger?.triggerInstall}
+            />
 
-        {currentRole === 'agent' && (
-          <AgentDashboard 
-            agent={activeAgent}
-            passages={passages}
-            onConfirmPassage={handleConfirmPassage}
-          />
-        )}
+            {/* Main View Router with Animated Page Transition */}
+            <main key={currentRole} className="page-transition-enter" style={{ flex: 1 }}>
+              {currentRole === 'public' && (
+                <LandingPage
+                  onSelectRole={handleSetRole}
+                  onOpenAuth={handleOpenAuth}
+                  passages={passages}
+                  canInstall={pwaTrigger?.canInstall}
+                  onInstall={pwaTrigger?.triggerInstall}
+                />
+              )}
 
-        {currentRole === 'admin' && (
-          <AdminDashboard 
-            clients={clients}
-            agents={agents}
-            admins={admins}
-            passages={passages}
-            complaints={complaints}
-            onValidatePayment={handleValidatePayment}
-            onResolveComplaint={handleResolveComplaint}
-            onAddAgent={handleAddAgent}
-            onAddAdmin={handleAddAdmin}
-            onDeleteClient={handleDeleteClient}
-            onDeleteAgent={handleDeleteAgent}
-            onDeleteAdmin={handleDeleteAdmin}
-          />
-        )}
-      </main>
+              {currentRole === 'client' && (
+                <ClientDashboard
+                  client={activeClient}
+                  onUpdateClient={handleUpdateClient}
+                  passages={passages}
+                  onAddPayment={handleAddPayment}
+                  onRateAgent={handleRateAgent}
+                  onSubmitComplaint={handleSubmitComplaint}
+                />
+              )}
 
-      {/* Modal Authentication */}
-      <AuthModal 
-        isOpen={isAuthOpen}
-        mode={authModalMode}
-        selectedBouquetId={selectedBouquetId}
-        onClose={() => setIsAuthOpen(false)}
-        onLoginSuccess={handleLoginSuccess}
-      />
+              {currentRole === 'agent' && (
+                <AgentDashboard
+                  agent={activeAgent}
+                  passages={passages}
+                  onConfirmPassage={handleConfirmPassage}
+                />
+              )}
 
-      {/* PWA Installation Prompt (Android, iOS, Windows, Mac, Linux) */}
-      <PWAInstallPrompt onTriggerReady={setPwaTrigger} />
+              {currentRole === 'admin' && (
+                <AdminDashboard
+                  clients={clients}
+                  agents={agents}
+                  admins={admins}
+                  passages={passages}
+                  complaints={complaints}
+                  onValidatePayment={handleValidatePayment}
+                  onResolveComplaint={handleResolveComplaint}
+                  onAddAgent={handleAddAgent}
+                  onAddAdmin={handleAddAdmin}
+                  onDeleteClient={handleDeleteClient}
+                  onDeleteAgent={handleDeleteAgent}
+                  onDeleteAdmin={handleDeleteAdmin}
+                />
+              )}
+            </main>
 
-    </div>
-  );
-}
+            {/* Modal Authentication */}
+            <AuthModal
+              isOpen={isAuthOpen}
+              mode={authModalMode}
+              selectedBouquetId={selectedBouquetId}
+              onClose={() => setIsAuthOpen(false)}
+              onLoginSuccess={handleLoginSuccess}
+            />
+
+            {/* PWA Installation Prompt (Android, iOS, Windows, Mac, Linux) */}
+            <PWAInstallPrompt onTriggerReady={setPwaTrigger} />
+
+          </div>
+        );
+      }

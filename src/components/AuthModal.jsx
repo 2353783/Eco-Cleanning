@@ -77,6 +77,22 @@ export default function AuthModal({ isOpen, mode = "login", selectedBouquetId = 
           {authMode === "login" ? "Connexion" : "Nouveau compte"}
         </h2>
 
+        {authMode === "register" && selectedBouquetId && (
+          <div style={{
+            padding: "8px 12px",
+            borderRadius: "10px",
+            backgroundColor: "#E8F5E9",
+            border: "1px solid #A5D6A7",
+            color: "#1B5E20",
+            fontSize: "0.82rem",
+            fontWeight: 700,
+            marginBottom: "14px",
+            textAlign: "center"
+          }}>
+            Formule choisie : {selectedBouquetId === "petit" ? "Petit Bouquet" : selectedBouquetId === "grand" ? "Grand Bouquet (Contrat)" : "Moyen Bouquet"}
+          </div>
+        )}
+
         {/* Erreur */}
         {loginError && (
           <div className="auth-error">

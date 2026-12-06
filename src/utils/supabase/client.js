@@ -1,5 +1,4 @@
-import { createBrowserClient } from '@supabase/ssr';
-import { createClient as createSupabaseJsClient } from '@supabase/supabase-js';
+import { createClient as createSupabaseClient } from '@supabase/supabase-js';
 
 const supabaseUrl =
   (typeof import.meta !== 'undefined' && (import.meta.env?.NEXT_PUBLIC_SUPABASE_URL || import.meta.env?.VITE_SUPABASE_URL)) ||
@@ -14,8 +13,8 @@ const supabaseKey =
 let cachedClient = null;
 
 /**
- * Crée ou retourne le client Supabase configuré pour le navigateur (Vite + React)
- * ou pour Node.js (scripts de diagnostic).
+ * Crée ou retourne le client Supabase unique pour le navigateur (Vite + React + PWA)
+ * et pour Node.js (scripts de diagnostic).
  */
 export function createClient() {
   if (!supabaseUrl || !supabaseKey) {
@@ -26,11 +25,13 @@ export function createClient() {
     return cachedClient;
   }
 
-  if (typeof window !== 'undefined') {
-    cachedClient = createBrowserClient(supabaseUrl, supabaseKey);
-  } else {
-    cachedClient = createSupabaseJsClient(supabaseUrl, supabaseKey);
-  }
+  cachedClient = createSupabaseClient(supabaseUrl, supabaseKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false
+    }
+  });
 
   return cachedClient;
 }
