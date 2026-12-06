@@ -1,15 +1,40 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import InteractiveMap from './InteractiveMap';
-import { CheckCircle2, Truck, Shield, Trash2, Wifi } from 'lucide-react';
+import { CheckCircle2, Truck, Shield, Trash2, Wifi, RefreshCw } from 'lucide-react';
 import { VILLES_RDC } from '../data/mockData';
-import { getFirebaseStatus } from '../firebase';
+import { getSupabaseStatus, fetchServerData, syncAllToSupabase } from '../supabase';
 
 export default function AdminDashboard({ 
   clients, agents, admins, passages, complaints,
   onValidatePayment, onResolveComplaint, onAddAgent, onAddAdmin,
   onDeleteClient, onDeleteAgent, onDeleteAdmin
 }) {
-  const syncStatus = getFirebaseStatus();
+  const [syncStatus, setSyncStatus] = useState(() => getSupabaseStatus());
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchServerData().then(() => {
+      if (mounted) setSyncStatus(getSupabaseStatus());
+    });
+    const timer = setInterval(() => {
+      if (mounted) setSyncStatus(getSupabaseStatus());
+    }, 3000);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  const handlePushToSupabase = async () => {
+    setIsSyncingCloud(true);
+    try {
+      await syncAllToSupabase({ clients, agents, admins, passages, complaints });
+      setSyncStatus(getSupabaseStatus());
+    } finally {
+      setIsSyncingCloud(false);
+    }
+  };
   const [activeTab, setActiveTabState] = useState(() => {
     try {
       return localStorage.getItem('eco_clean_admin_tab') || 'payments';
@@ -103,8 +128,8 @@ export default function AdminDashboard({
               display: 'inline-flex',
               alignItems: 'center',
               gap: '6px',
-              backgroundColor: '#DCFCE7',
-              color: '#166534',
+              backgroundColor: syncStatus.tableReady ? '#DCFCE7' : '#FEF3C7',
+              color: syncStatus.tableReady ? '#166534' : '#92400E',
               padding: '4px 10px',
               borderRadius: '8px',
               fontSize: '0.78rem',
@@ -115,6 +140,28 @@ export default function AdminDashboard({
             <span style={{ fontSize: '0.76rem', color: '#64748B' }}>
               Moteur : {syncStatus.engine}
             </span>
+            {syncStatus.isSupabaseConfigured && (
+              <button
+                type="button"
+                onClick={handlePushToSupabase}
+                disabled={isSyncingCloud}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '4px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid #A5D6A7',
+                  backgroundColor: '#F0FDF4',
+                  color: '#166534',
+                  fontSize: '0.75rem',
+                  fontWeight: 700,
+                  cursor: isSyncingCloud ? 'wait' : 'pointer'
+                }}
+              >
+                <RefreshCw size={12} /> {isSyncingCloud ? 'Synchronisation...' : 'Synchroniser vers Supabase'}
+              </button>
+            )}
           </div>
         </div>
 

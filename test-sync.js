@@ -1,13 +1,30 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createClient } from '@supabase/supabase-js';
 import { BOUQUETS } from './src/data/mockData.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+function loadEnvLocal() {
+  const envPath = path.resolve(__dirname, '.env.local');
+  if (!fs.existsSync(envPath)) return {};
+  const env = {};
+  const lines = fs.readFileSync(envPath, 'utf-8').split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const idx = trimmed.indexOf('=');
+    if (idx > 0) {
+      env[trimmed.slice(0, idx).trim()] = trimmed.slice(idx + 1).trim();
+    }
+  }
+  return env;
+}
+
 console.log('====================================================');
-console.log(' ECO CLEAN RDC - DIAGNOSTIC SYNCHRONISATION & DATA');
+console.log(' ECO CLEAN RDC - DIAGNOSTIC SYNCHRONISATION & SUPABASE');
 console.log('====================================================\n');
 
 // 1. Vérification des Bouquets
@@ -29,13 +46,13 @@ if (petit.passages.includes('1 passage') && moyen.passages.includes('2 passages'
 }
 
 // 2. Vérification de la base de données locale
-console.log('--- 2. Vérification Base de Données (data/db.json) ---');
+console.log('--- 2. Vérification Base de Données Locale (data/db.json) ---');
 const dbPath = path.resolve(__dirname, 'data/db.json');
 if (fs.existsSync(dbPath)) {
   try {
     const raw = fs.readFileSync(dbPath, 'utf-8');
     const db = JSON.parse(raw);
-    console.log(`✅ Fichier db.json accessible.`);
+    console.log('✅ Fichier db.json accessible.');
     console.log(`   - Clients enregistrés : ${db.clients?.length || 0}`);
     console.log(`   - Agents enregistrés  : ${db.agents?.length || 0}`);
     console.log(`   - Admins enregistrés  : ${db.admins?.length || 0}`);
@@ -46,19 +63,38 @@ if (fs.existsSync(dbPath)) {
     console.error('❌ Erreur de lecture db.json:', e.message);
   }
 } else {
-  console.warn('⚠️ data/db.json non trouvé, vérification src/data/db.json...');
+  console.warn('⚠️ data/db.json non trouvé.');
 }
 
-// 3. Diagnostic Firebase
-console.log('\n--- 3. Diagnostic Firebase ---');
-console.log('• Statut Firebase SDK : Installé (v12.x)');
-console.log('• Architecture : Dual-Engine Intelligent');
-console.log('  -> Mode 1 (Par défaut) : Moteur Multi-Appareils Eco Clean (SSE + REST + LocalStorage)');
-console.log('     Fonctionne immédiatement sur tous les téléphones et ordinateurs du réseau.');
-console.log('  -> Mode 2 (Cloud Google) : Firebase Firestore Cloud');
-console.log('     S\'active automatiquement dès que les clés VITE_FIREBASE_* sont renseignées dans .env');
+// 3. Diagnostic Supabase
+console.log('\n--- 3. Diagnostic Supabase ---');
+const env = loadEnvLocal();
+const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL || env.VITE_SUPABASE_URL || '';
+const supabaseKey = env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY || '';
+
+if (!supabaseUrl || !supabaseKey) {
+  console.warn('⚠️ Variables Supabase manquantes dans .env.local.');
+} else {
+  console.log(`• URL Supabase : ${supabaseUrl}`);
+  console.log('• Clé configurée : Oui (Publishable Key)');
+  try {
+    const supabase = createClient(supabaseUrl, supabaseKey);
+    const { data, error } = await supabase.from('app_state').select('slice_key, timestamp');
+    if (error) {
+      if (error.code === 'PGRST205') {
+        console.warn('⚠️ Connexion Supabase OK, mais la table "public.app_state" n\'existe pas encore.');
+        console.warn('   -> Exécutez le fichier supabase/schema.sql dans votre Supabase SQL Editor.');
+      } else {
+        console.warn(`⚠️ Réponse Supabase (${error.code || 'ERR'}): ${error.message}`);
+      }
+    } else {
+      console.log(`✅ Connexion Supabase PostgreSQL réussie ! (${data.length} collections synchronisées)`);
+    }
+  } catch (err) {
+    console.warn('⚠️ Impossible de joindre Supabase depuis cet environnement:', err.message);
+  }
+}
 
 console.log('\n====================================================');
-console.log(' SYNCHRONISATION PRÊTE ET TESTÉE AVEC SUCCÈS');
+console.log(' DIAGNOSTIC TERMINÉ');
 console.log('====================================================');
-

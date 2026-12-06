@@ -144,6 +144,7 @@ function syncPlugin() {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), syncPlugin()],
+  envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
   server: {
     host: true, // Listen on all network interfaces (0.0.0.0)
     port: 5173,
@@ -156,6 +157,6 @@ export default defineConfig({
     port: 5173
   },
   optimizeDeps: {
-    include: ['firebase/app', 'firebase/firestore']
+    include: ['@supabase/supabase-js', '@supabase/ssr']
   }
 })

@@ -338,8 +338,8 @@ h1, h2, h3, h4, h5, h6 {
   }
 }
 
-/* Firebase Status Badge */
-.firebase-status-badge {
+/* Supabase Status Badge */
+.supabase-status-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -354,7 +354,7 @@ h1, h2, h3, h4, h5, h6 {
   animation: tabFadeIn 0.4s ease-out;
 }
 
-.firebase-status-indicator {
+.supabase-status-indicator {
   width: 8px;
   height: 8px;
   border-radius: 50%;

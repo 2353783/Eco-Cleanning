@@ -21,7 +21,7 @@ import {
   fetchServerData,
   getStoredData,
   setStoredData
-} from './firebase';
+} from './supabase';
 
 const normalizePhone = (p) => {
   if (!p) return '';
