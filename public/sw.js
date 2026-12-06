@@ -1,8 +1,6 @@
-const CACHE_NAME = 'eco-clean-v4';
+const CACHE_NAME = 'eco-clean-v5';
 
 const STATIC_ASSETS = [
-  '/',
-  '/index.html',
   '/manifest.json',
   '/favicon.svg',
   '/icons/icon-192x192.png',
@@ -12,46 +10,59 @@ const STATIC_ASSETS = [
   '/icons/apple-touch-icon.png'
 ];
 
-// Install: Pre-cache assets and immediately activate
+// Install: Pre-cache icons/manifest bypassing HTTP cache and activate immediately
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(STATIC_ASSETS).catch((err) => {
-        console.warn('[ServiceWorker] Pre-cache warning:', err);
-      });
+      return Promise.all(
+        STATIC_ASSETS.map((url) =>
+          fetch(new Request(url, { cache: 'reload' }))
+            .then((res) => (res.ok ? cache.put(url, res) : null))
+            .catch(() => null)
+        )
+      );
     })
   );
 });
 
-// Activate: Purge ALL previous caches to guarantee instant updates
+// Activate: Purge ALL old caches (v1, v2, v3, v4...) and take immediate control
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
-        cacheNames.map((name) => {
-          if (name !== CACHE_NAME) {
-            console.log('[ServiceWorker] Purging outdated cache:', name);
-            return caches.delete(name);
-          }
-        })
-      );
-    }).then(() => self.clients.claim())
+    caches
+      .keys()
+      .then((cacheNames) =>
+        Promise.all(
+          cacheNames.map((name) => {
+            if (name !== CACHE_NAME) {
+              console.log('[ServiceWorker] Suppression ancien cache:', name);
+              return caches.delete(name);
+            }
+          })
+        )
+      )
+      .then(() => self.clients.claim())
+      .then(async () => {
+        const allClients = await self.clients.matchAll({ type: 'window' });
+        allClients.forEach((client) => {
+          client.postMessage({ type: 'SW_UPDATED', cache: CACHE_NAME });
+        });
+      })
   );
 });
 
-// Fetch: Always Network-First so updates appear instantly
+// Fetch: Always Network-First with cache: 'no-store' for HTML/localhost
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  // Skip non-GET requests and non-http(s) schemes
   if (request.method !== 'GET' || !url.protocol.startsWith('http')) {
     return;
   }
 
-  // Never cache API calls, SSE real-time sync, or Vite HMR
+  // Ignore API calls, Supabase requests, SSE, and Vite dev/HMR endpoints
   if (
+    url.origin !== self.location.origin ||
     url.pathname.startsWith('/api/') ||
     url.pathname.includes('/@vite/') ||
     url.pathname.includes('/@react-refresh') ||
@@ -60,36 +71,47 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // On localhost/development: ALWAYS use Network directly to prevent stale dev caching
+  // On localhost / 127.0.0.1: ALWAYS bypass HTTP cache and fetch fresh from network
   if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') {
     event.respondWith(
-      fetch(request).catch(() => caches.match(request))
+      fetch(request, { cache: 'no-store' }).catch(() => caches.match(request))
     );
     return;
   }
 
-  // Production: Network-first with cache fallback
+  // HTML Navigation requests (index.html): ALWAYS fetch fresh from network (never stale HTML)
+  if (request.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
+    event.respondWith(
+      fetch(request, { cache: 'no-store' })
+        .then((response) => {
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone));
+          }
+          return response;
+        })
+        .catch(async () => {
+          const cached = await caches.match('/index.html');
+          return cached || Response.error();
+        })
+    );
+    return;
+  }
+
+  // Other same-origin assets: Network-first with offline cache fallback
   event.respondWith(
     fetch(request)
-      .then((response) => {
-        if (response && response.status === 200) {
-          const clone = response.clone();
+      .then((networkResponse) => {
+        if (networkResponse && networkResponse.status === 200) {
+          const clone = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
         }
-        return response;
+        return networkResponse;
       })
-      .catch(async () => {
-        const cached = await caches.match(request);
-        if (cached) return cached;
-        if (request.mode === 'navigate') {
-          return caches.match('/index.html');
-        }
-        return null;
-      })
+      .catch(() => caches.match(request))
   );
 });
 
-// Explicit skip waiting message handler
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();

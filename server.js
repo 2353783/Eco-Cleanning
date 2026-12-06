@@ -65,7 +65,10 @@ function serveStaticFile(req, res, filePath) {
           res.end('Eco Clean - 404 Not Found (Build the app with npm run build first)');
           return;
         }
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0'
+        });
         res.end(content);
       });
       return;
@@ -85,7 +88,7 @@ function serveStaticFile(req, res, filePath) {
     if (isImmutable) {
       headers['Cache-Control'] = 'public, max-age=31536000, immutable';
     } else {
-      headers['Cache-Control'] = 'no-cache';
+      headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0';
     }
 
     res.writeHead(200, headers);
