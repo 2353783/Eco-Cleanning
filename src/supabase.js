@@ -218,7 +218,11 @@ async function fetchLocalServerData() {
 
                       if (rows.length > 0 && inFlightWrites === 0) {
                         const needsMigration = localStorage.getItem(MIGRATION_FLAG_KEY) !== '1';
+                        let migrationAllSucceeded = true;
                         const db = { lastUpdated: 0 };
+
+                        // Récupérer aussi current_user si un ancien compte connecté localement n'est pas encore dans Supabase
+                        const legacyCurrentUser = needsMigration ? getStoredData('current_user', null) : null;
 
                         for (const row of rows) {
                           if (SLICES.includes(row.slice_key) && Array.isArray(row.data)) {
@@ -228,12 +232,27 @@ async function fetchLocalServerData() {
                             // Migration unique : préserver les anciens comptes créés localement avant Supabase
                             if (needsMigration) {
                               const localSlice = getStoredData(row.slice_key, null);
-                              if (Array.isArray(localSlice) && localSlice.length > 0) {
-                                const { merged, addedCount } = mergeById(row.data, localSlice);
+                              const candidates = Array.isArray(localSlice) ? [...localSlice] : [];
+
+                              if (legacyCurrentUser && legacyCurrentUser.id) {
+                                const belongsHere =
+                                  (row.slice_key === 'clients' && String(legacyCurrentUser.id).startsWith('cli-')) ||
+                                  (row.slice_key === 'agents' && String(legacyCurrentUser.id).startsWith('agt-')) ||
+                                  (row.slice_key === 'admins' && String(legacyCurrentUser.id).startsWith('adm-'));
+                                if (belongsHere) {
+                                  candidates.push(legacyCurrentUser);
+                                }
+                              }
+
+                              if (candidates.length > 0) {
+                                const { merged, addedCount } = mergeById(row.data, candidates);
                                 if (addedCount > 0) {
                                   finalData = merged;
                                   ts = Date.now();
-                                  await upsertSliceToSupabase(row.slice_key, finalData, ts);
+                                  const res = await upsertSliceToSupabase(row.slice_key, finalData, ts);
+                                  if (!res.ok) {
+                                    migrationAllSucceeded = false;
+                                  }
                                 }
                               }
                             }
@@ -249,17 +268,17 @@ async function fetchLocalServerData() {
                           }
                         }
 
-              if (needsMigration) {
-                try {
-                  localStorage.setItem(MIGRATION_FLAG_KEY, '1');
-                } catch {
-                  // ignore
-                }
-              }
+                        if (needsMigration && migrationAllSucceeded) {
+                          try {
+                            localStorage.setItem(MIGRATION_FLAG_KEY, '1');
+                          } catch {
+                            // ignore
+                          }
+                        }
 
-              if (!db.lastUpdated) db.lastUpdated = Date.now();
-              return db;
-            }
+                        if (!db.lastUpdated) db.lastUpdated = Date.now();
+                        return db;
+                      }
             return null;
           } else if (error) {
             supabaseTableReady = false;
