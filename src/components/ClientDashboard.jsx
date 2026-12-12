@@ -12,7 +12,7 @@ import {
   Truck
 } from 'lucide-react';
 
-export default function ClientDashboard({ client, onUpdateClient, passages, onAddPayment, onRateAgent, onSubmitComplaint }) {
+export default function ClientDashboard({ client, onUpdateClient, onValidateBouquet, passages, onAddPayment, onRateAgent, onSubmitComplaint }) {
   const [activeTab, setActiveTabState] = useState(() => {
     try {
       return localStorage.getItem('eco_clean_client_tab') || 'overview';
@@ -61,6 +61,9 @@ export default function ClientDashboard({ client, onUpdateClient, passages, onAd
   const [serialNumber, setSerialNumber] = useState('');
   const [proofPreview, setProofPreview] = useState(null);
   const [paymentSuccessMsg, setPaymentSuccessMsg] = useState(false);
+  const [bouquetSuccessMsg, setBouquetSuccessMsg] = useState('');
+  const [bouquetErrorMsg, setBouquetErrorMsg] = useState('');
+  const [isValidatingBouquet, setIsValidatingBouquet] = useState(false);
 
   // Rating State
   const [ratingPassageId, setRatingPassageId] = useState(null);
@@ -120,6 +123,31 @@ export default function ClientDashboard({ client, onUpdateClient, passages, onAd
 
     if (!client) return null;
 
+    const isBouquetValidated = Boolean(
+      client.bouquetValidated ||
+      client.status === 'Actif' ||
+      client.status === 'En attente de validation Admin' ||
+      client.status === 'Bouquet validé — En attente de paiement'
+    );
+    const selectedBouquetObj = BOUQUETS.find(b => b.id === selectedBouquet) || BOUQUETS[1];
+    const currentClientBouquetObj = BOUQUETS.find(b => b.id === client.bouquetId) || null;
+    const isSelectedMatchesValidated = Boolean(isBouquetValidated && client.bouquetId === selectedBouquet);
+
+    const handleConfirmBouquet = async () => {
+      setBouquetErrorMsg('');
+      setBouquetSuccessMsg('');
+      if (!onValidateBouquet) return;
+      setIsValidatingBouquet(true);
+      try {
+        const res = await onValidateBouquet(selectedBouquet);
+        if (res?.bouquet) {
+          setBouquetSuccessMsg(`✅ Bouquet "${res.bouquet.name}" (${res.bouquet.passages}) validé et transmis à l'Administration !`);
+        }
+      } finally {
+        setIsValidatingBouquet(false);
+      }
+    };
+
     const handleSaveProfile = (e) => {
       e.preventDefault();
       onUpdateClient(profileData);
@@ -128,6 +156,11 @@ export default function ClientDashboard({ client, onUpdateClient, passages, onAd
 
     const handleSubmitPayment = (e) => {
       e.preventDefault();
+      setBouquetErrorMsg('');
+      if (!isSelectedMatchesValidated) {
+        setBouquetErrorMsg('Veuillez d\'abord cliquer sur « Valider ce Bouquet avant Paiement » à l\'étape 1 avant de soumettre votre paiement.');
+        return;
+      }
       if (!serialNumber.trim()) {
         alert('Veuillez saisir le numéro de série de la transaction Mobile Money.');
         return;
@@ -141,6 +174,7 @@ export default function ClientDashboard({ client, onUpdateClient, passages, onAd
       onAddPayment({
         bouquetId: b.id,
         bouquetName: b.name,
+        bouquetPassages: b.passages,
         amount: typeof b.price === 'number' ? b.price : null,
         provider: paymentProvider,
         serialNumber,
@@ -219,15 +253,32 @@ export default function ClientDashboard({ client, onUpdateClient, passages, onAd
           {/* Current Plan & Dates status */}
           <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
             <div style={{ fontSize: '0.78rem', color: '#64748B', textTransform: 'uppercase', fontWeight: 700 }}>Abonnement Actuel</div>
-            <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#2E7D32' }}>{client.bouquetName || 'Aucun bouquet'}</div>
+            <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#2E7D32' }}>
+              {isBouquetValidated ? (client.bouquetName || currentClientBouquetObj?.name) : 'Bouquet à valider'}
+            </div>
+            {isBouquetValidated && (client.bouquetPassages || currentClientBouquetObj?.passages) && (
+              <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#166534' }}>
+                📅 {client.bouquetPassages || currentClientBouquetObj?.passages}
+              </div>
+            )}
 
             {client.status === 'Actif' ? (
               <div style={{ fontSize: '0.82rem', backgroundColor: '#F0FDF4', color: '#15803D', border: '1px solid #BBF7D0', padding: '4px 10px', borderRadius: '8px', fontWeight: 600 }}>
                 📅 <strong>Début:</strong> {client.subscriptionStartDate || '01/08/2026'} • ⌛ <strong>Fin:</strong> {client.subscriptionExpires || '31/08/2026'}
               </div>
+            ) : isBouquetValidated ? (
+              <div style={{ fontSize: '0.78rem', backgroundColor: '#DCFCE7', color: '#166534', border: '1px solid #BBF7D0', padding: '4px 10px', borderRadius: '8px', fontWeight: 600 }}>
+                ✅ Bouquet validé — {client.status === 'En attente de validation Admin' ? 'Paiement en vérification Admin' : 'Prêt pour paiement / envoi agent'}
+              </div>
             ) : (
               <div style={{ fontSize: '0.78rem', backgroundColor: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A', padding: '4px 10px', borderRadius: '8px', fontWeight: 600 }}>
-                ⏳ En attente de validation & d'approbation Admin
+                ⏳ Étape 1 : Validez votre bouquet avant le paiement
+              </div>
+            )}
+
+            {client.assignedAgentName && (
+              <div style={{ fontSize: '0.76rem', color: '#0F172A', fontWeight: 600 }}>
+                🚚 Agent affecté : <strong>{client.assignedAgentName}</strong> ({client.assignedTricycleNo || 'Tricycle'})
               </div>
             )}
 
@@ -236,7 +287,7 @@ export default function ClientDashboard({ client, onUpdateClient, passages, onAd
               style={{ padding: '6px 14px', fontSize: '0.8rem', marginTop: '4px' }}
               onClick={() => setActiveTab('payment')}
             >
-              Payer / Soumettre Preuve par Mobile Money
+              {isBouquetValidated ? 'Mon Bouquet & Paiement Mobile Money' : 'Choisir et Valider mon Bouquet'}
             </button>
           </div>
         </div>
@@ -287,6 +338,37 @@ export default function ClientDashboard({ client, onUpdateClient, passages, onAd
         <div key={activeTab} className="tab-transition-enter">
           {/* TAB 1: OVERVIEW */}
           {activeTab === 'overview' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              {!isBouquetValidated && (
+                <div className="eco-card" style={{
+                  padding: '20px 24px',
+                  borderRadius: '16px',
+                  backgroundColor: '#FEFCE8',
+                  border: '1.5px solid #FDE047',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '16px'
+                }}>
+                  <div>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#854D0E' }}>
+                      📌 Étape 1 requise : Validez votre bouquet avant le paiement
+                    </div>
+                    <p style={{ fontSize: '0.86rem', color: '#713F12', margin: '4px 0 0' }}>
+                      Confirmez votre formule (Petit, Moyen ou Grand Bouquet) afin que l'Administration connaisse votre abonnement et puisse affecter un agent adapté.
+                    </p>
+                  </div>
+                  <button
+                    className="btn btn-primary"
+                    style={{ padding: '10px 18px', fontSize: '0.88rem', whiteSpace: 'nowrap' }}
+                    onClick={() => setActiveTab('payment')}
+                  >
+                    Valider mon Bouquet maintenant
+                  </button>
+                </div>
+              )}
+
             <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '24px' }}>
               <div>
                 <h3 style={{ fontSize: '1.2rem', marginBottom: '16px', color: '#1B5E20' }}>Prochains Passages Prévus ({client.quartier || 'Votre Quartier'})</h3>
@@ -315,7 +397,7 @@ export default function ClientDashboard({ client, onUpdateClient, passages, onAd
                         </div>
 
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', borderTop: '1px solid #F1F5F9', paddingTop: '10px' }}>
-                          <span>📅 Date : {p.scheduledDate} ({p.timeSlot})</span>
+                          <span>📅 Date : {p.scheduledDate || p.date || 'À planifier'} ({p.timeSlot})</span>
                           {p.status === 'Ramassé' && p.clientRating === null && (
                             <button
                               className="btn btn-secondary"
@@ -356,6 +438,7 @@ export default function ClientDashboard({ client, onUpdateClient, passages, onAd
                 </div>
               </div>
             </div>
+            </div>
           )}
 
           {/* TAB 2: SUBSCRIPTION & MOBILE MONEY PAYMENT */}
@@ -364,11 +447,23 @@ export default function ClientDashboard({ client, onUpdateClient, passages, onAd
               <div className="eco-card" style={{ padding: '32px', borderRadius: '20px' }}>
 
                 <h3 style={{ fontSize: '1.4rem', color: '#1B5E20', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <CreditCard color="#2E7D32" /> Abonnement & Soumission de Paiement Mobile Money
+                  <CreditCard color="#2E7D32" /> Étape 1 : Validation du Bouquet • Étape 2 : Paiement
                 </h3>
                 <p style={{ fontSize: '0.88rem', color: '#64748B', marginBottom: '24px' }}>
-                  1. Choisissez votre bouquet. 2. Effectuez le paiement Mobile Money. 3. Saisissez le numéro de série et téléversez la preuve de paiement.
+                  1. Choisissez et <strong>validez votre bouquet</strong> pour informer l'Administration. 2. Effectuez le paiement Mobile Money et transmettez votre preuve (ou attendez votre contrat pour le Grand Bouquet).
                 </p>
+
+                {bouquetSuccessMsg && (
+                  <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#DCFCE7', color: '#15803D', fontWeight: 700, marginBottom: '18px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <CheckCircle2 size={20} /> {bouquetSuccessMsg}
+                  </div>
+                )}
+
+                {bouquetErrorMsg && (
+                  <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#FEF2F2', color: '#DC2626', fontWeight: 700, marginBottom: '18px' }}>
+                    ⚠️ {bouquetErrorMsg}
+                  </div>
+                )}
 
                 {paymentSuccessMsg && (
                   <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#DCFCE7', color: '#15803D', fontWeight: 700, marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -376,34 +471,109 @@ export default function ClientDashboard({ client, onUpdateClient, passages, onAd
                   </div>
                 )}
 
-                <form onSubmit={handleSubmitPayment}>
+                {/* STEP 1: SELECT & VALIDATE BOUQUET */}
+                <div style={{
+                  padding: '20px',
+                  borderRadius: '16px',
+                  backgroundColor: '#F8FAF8',
+                  border: isSelectedMatchesValidated ? '1.5px solid #86EFAC' : '1.5px solid #FDE047',
+                  marginBottom: '24px'
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+                    <span style={{ fontWeight: 800, fontSize: '1rem', color: '#0F172A' }}>
+                      1️⃣ Choisissez puis validez votre Bouquet
+                    </span>
+                    {isSelectedMatchesValidated ? (
+                      <span className="badge badge-active">✅ Bouquet validé et transmis à l'Admin</span>
+                    ) : (
+                      <span className="badge badge-pending">⏳ Validation du bouquet requise</span>
+                    )}
+                  </div>
 
-                  {/* Select Bouquet */}
-                  <div className="form-group">
-                    <label className="form-label">Sélectionnez le Bouquet Mensuel</label>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
-                      {BOUQUETS.map(b => (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px', marginBottom: '16px' }}>
+                    {BOUQUETS.map(b => {
+                      const isSelected = selectedBouquet === b.id;
+                      const isThisValidated = isBouquetValidated && client.bouquetId === b.id;
+                      return (
                         <div
                           key={b.id}
-                          onClick={() => setSelectedBouquet(b.id)}
+                          onClick={() => { setSelectedBouquet(b.id); setBouquetErrorMsg(''); setBouquetSuccessMsg(''); }}
                           style={{
                             padding: '16px',
                             borderRadius: '12px',
-                            border: selectedBouquet === b.id ? '2px solid #2E7D32' : '1px solid #E2E8F0',
-                            backgroundColor: selectedBouquet === b.id ? '#E8F5E9' : '#FFFFFF',
-                            cursor: 'pointer'
+                            border: isSelected ? '2px solid #2E7D32' : '1px solid #E2E8F0',
+                            backgroundColor: isSelected ? '#E8F5E9' : '#FFFFFF',
+                            cursor: 'pointer',
+                            position: 'relative'
                           }}
                         >
+                          {isThisValidated && (
+                            <span style={{
+                              position: 'absolute',
+                              top: '8px',
+                              right: '8px',
+                              backgroundColor: '#166534',
+                              color: 'white',
+                              fontSize: '0.68rem',
+                              fontWeight: 800,
+                              padding: '2px 7px',
+                              borderRadius: '6px'
+                            }}>
+                              Validé
+                            </span>
+                          )}
                           <div style={{ fontWeight: 800, color: b.color }}>{b.name}</div>
                           <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#0F172A', margin: '4px 0' }}>{b.priceFormatted}</div>
-                          <div style={{ fontSize: '0.78rem', color: '#64748B' }}>{b.passages}</div>
+                          <div style={{ fontSize: '0.78rem', color: '#166534', fontWeight: 700 }}>📅 {b.passages}</div>
                         </div>
-                      ))}
-                    </div>
+                      );
+                    })}
                   </div>
 
+                  <button
+                    type="button"
+                    onClick={handleConfirmBouquet}
+                    disabled={isValidatingBouquet}
+                    className="btn btn-primary"
+                    style={{
+                      width: '100%',
+                      padding: '12px 18px',
+                      fontSize: '0.95rem',
+                      fontWeight: 800,
+                      backgroundColor: isSelectedMatchesValidated ? '#15803D' : '#2E7D32'
+                    }}
+                  >
+                    <CheckCircle2 size={18} />
+                    {isValidatingBouquet
+                      ? 'Enregistrement du bouquet...'
+                      : isSelectedMatchesValidated
+                        ? `Bouquet validé : ${selectedBouquetObj.name} (${selectedBouquetObj.passages})`
+                        : `Valider ce Bouquet (${selectedBouquetObj.name}) avant le Paiement`}
+                  </button>
+
+                  {isSelectedMatchesValidated && selectedBouquetObj.id === 'grand' && (
+                    <div style={{ marginTop: '12px', padding: '10px 12px', borderRadius: '10px', backgroundColor: '#DCFCE7', color: '#166534', fontSize: '0.84rem', fontWeight: 600 }}>
+                      📄 Votre demande de <strong>Grand Bouquet (Contrat — {selectedBouquetObj.passages})</strong> est enregistrée pour l'Administration. L'Admin peut maintenant vous contacter pour le contrat et vous envoyer un agent.
+                    </div>
+                  )}
+                </div>
+
+                {/* STEP 2: PAYMENT SUBMISSION */}
+                <form onSubmit={handleSubmitPayment}>
+                  <div style={{ marginBottom: '14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                    <span style={{ fontWeight: 800, fontSize: '1rem', color: '#0F172A' }}>
+                      2️⃣ Paiement Mobile Money & Preuve ({selectedBouquetObj.name} — {selectedBouquetObj.priceFormatted})
+                    </span>
+                  </div>
+
+                  {!isSelectedMatchesValidated && (
+                    <div style={{ padding: '12px 14px', borderRadius: '10px', backgroundColor: '#FEF3C7', border: '1px solid #FDE68A', color: '#92400E', fontSize: '0.85rem', fontWeight: 600, marginBottom: '16px' }}>
+                      ⏳ Veuillez d'abord valider votre bouquet à l'étape 1 ci-dessus avant de transmettre votre preuve de paiement.
+                    </div>
+                  )}
+
                   {/* Mobile Money Provider selection */}
-                  <div className="form-group" style={{ marginTop: '20px' }}>
+                  <div className="form-group">
                     <label className="form-label">Opérateur Mobile Money Utilisé</label>
                     <select
                       className="form-select"
@@ -467,7 +637,18 @@ export default function ClientDashboard({ client, onUpdateClient, passages, onAd
                     )}
                   </div>
 
-                  <button className="btn btn-primary" style={{ width: '100%', padding: '14px', fontSize: '1rem', marginTop: '16px' }}>
+                  <button
+                    className="btn btn-primary"
+                    disabled={!isSelectedMatchesValidated}
+                    style={{
+                      width: '100%',
+                      padding: '14px',
+                      fontSize: '1rem',
+                      marginTop: '16px',
+                      opacity: isSelectedMatchesValidated ? 1 : 0.55,
+                      cursor: isSelectedMatchesValidated ? 'pointer' : 'not-allowed'
+                    }}
+                  >
                     Valider et Transmettre la Preuve à l'Admin
                   </button>
 
@@ -500,11 +681,25 @@ export default function ClientDashboard({ client, onUpdateClient, passages, onAd
                       <span className="badge badge-active">✓ Validé & Actif</span>
                     </div>
                   </div>
-                ) : (
+                ) : client.status === 'En attente de validation Admin' ? (
                   <div style={{ backgroundColor: '#FEF3C7', padding: '18px', borderRadius: '14px', border: '1px solid #FDE68A', color: '#B45309' }}>
-                    <div style={{ fontWeight: 800, fontSize: '1rem', marginBottom: '4px' }}>⏳ Paiement en cours de vérification par l'Admin</div>
+                    <div style={{ fontWeight: 800, fontSize: '1rem', marginBottom: '4px' }}>⏳ Paiement en cours de vérification par l'Admin ({client.bouquetName})</div>
                     <div style={{ fontSize: '0.88rem' }}>
                       Votre preuve de paiement a bien été soumise. Dès approbation par l'Administrateur, vos dates de début et de fin d'abonnement (30 jours) seront officiellement activées ci-dessus.
+                    </div>
+                  </div>
+                ) : isBouquetValidated ? (
+                  <div style={{ backgroundColor: '#F0FDF4', padding: '18px', borderRadius: '14px', border: '1px solid #BBF7D0', color: '#166534' }}>
+                    <div style={{ fontWeight: 800, fontSize: '1rem', marginBottom: '4px' }}>✅ Bouquet validé : {client.bouquetName} ({client.bouquetPassages || currentClientBouquetObj?.passages})</div>
+                    <div style={{ fontSize: '0.88rem' }}>
+                      L'Administration a bien reçu votre choix de bouquet. Effectuez maintenant votre paiement Mobile Money (étape 2 ci-dessus) ou attendez la mise en place de votre contrat si vous avez choisi le Grand Bouquet.
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ backgroundColor: '#FEFCE8', padding: '18px', borderRadius: '14px', border: '1px solid #FDE047', color: '#854D0E' }}>
+                    <div style={{ fontWeight: 800, fontSize: '1rem', marginBottom: '4px' }}>📌 Bouquet non encore validé</div>
+                    <div style={{ fontSize: '0.88rem' }}>
+                      Sélectionnez et validez votre bouquet à l'étape 1 ci-dessus avant d'envoyer votre preuve de paiement.
                     </div>
                   </div>
                 )}
@@ -582,7 +777,7 @@ export default function ClientDashboard({ client, onUpdateClient, passages, onAd
                     </div>
 
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', padding: '12px', backgroundColor: '#F8FAF8', borderRadius: '10px', fontSize: '0.85rem', marginBottom: '14px' }}>
-                      <div>📅 Date prévue: <strong>{p.scheduledDate}</strong></div>
+                      <div>📅 Date prévue: <strong>{p.scheduledDate || p.date || 'À planifier'}</strong></div>
                       <div>⏰ Créneau: <strong>{p.timeSlot}</strong></div>
                       <div>✅ Statut: <strong>{p.status}</strong></div>
                     </div>

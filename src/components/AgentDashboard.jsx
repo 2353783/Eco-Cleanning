@@ -27,7 +27,7 @@ export default function AgentDashboard({ agent, passages, onConfirmPassage }) {
 
   const agentPassages = passages.filter(p =>
     p.agentId === agent.id ||
-    (agent.quartiersAssigned && agent.quartiersAssigned.some(z => z === p.quartier || z === p.commune))
+    (!p.agentId && agent.quartiersAssigned && agent.quartiersAssigned.some(z => z === p.quartier || z === p.commune))
   );
 
   const displayedPassages = selectedVilleFilter === 'Tous'
@@ -119,8 +119,27 @@ export default function AgentDashboard({ agent, passages, onConfirmPassage }) {
                   <span className={`badge ${isDone ? 'badge-ramasse' : 'badge-planifie'}`}>{p.status}</span>
                 </div>
 
-                <div style={{ display: 'flex', gap: '16px', fontSize: '0.82rem', color: '#64748B', marginBottom: '16px' }}>
-                  <span>🕒 <strong>{p.timeSlot}</strong></span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.82rem', color: '#64748B', marginBottom: '16px' }}>
+                  <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
+                    <span>📅 <strong>{p.date || p.scheduledDate || 'Aujourd\'hui'}</strong></span>
+                    <span>🕒 <strong>{p.timeSlot}</strong></span>
+                  </div>
+                  {(p.bouquetName || p.bouquetPassages) && (
+                    <div style={{
+                      marginTop: '4px',
+                      padding: '8px 10px',
+                      borderRadius: '10px',
+                      backgroundColor: '#E8F5E9',
+                      border: '1px solid #C8E6C9',
+                      color: '#1B5E20',
+                      fontWeight: 700,
+                      fontSize: '0.8rem'
+                    }}>
+                      🌿 {p.bouquetName || 'Bouquet client'}
+                      {p.bouquetPassages && <> — {p.bouquetPassages}</>}
+                      {p.schedulePattern && <div style={{ fontWeight: 600, fontSize: '0.75rem', color: '#166534', marginTop: '2px' }}>Rythme : {p.schedulePattern}</div>}
+                    </div>
+                  )}
                 </div>
 
                 {isDone ? (

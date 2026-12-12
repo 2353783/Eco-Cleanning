@@ -1,4 +1,4 @@
-const CACHE_NAME = 'eco-clean-v7';
+const CACHE_NAME = 'eco-clean-v8';
 
 const STATIC_ASSETS = [
   '/manifest.json',

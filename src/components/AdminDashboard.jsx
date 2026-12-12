@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import InteractiveMap from './InteractiveMap';
-import { CheckCircle2, Truck, Shield, Trash2, Wifi, RefreshCw } from 'lucide-react';
-import { VILLES_RDC } from '../data/mockData';
+import { CheckCircle2, Truck, Shield, Trash2, Wifi, RefreshCw, Send } from 'lucide-react';
+import { VILLES_RDC, BOUQUETS } from '../data/mockData';
 import { getSupabaseStatus, fetchServerData, syncAllToSupabase } from '../supabase';
 
 export default function AdminDashboard({
   clients, agents, admins, passages, complaints,
-  onValidatePayment, onResolveComplaint, onAddAgent, onAddAdmin,
+  onValidatePayment, onDispatchAgent, onResolveComplaint, onAddAgent, onAddAdmin,
   onDeleteClient, onDeleteAgent, onDeleteAdmin
 }) {
   const [syncStatus, setSyncStatus] = useState(() => getSupabaseStatus());
@@ -77,10 +77,28 @@ export default function AdminDashboard({
   const [adminSuccess, setAdminSuccess] = useState(false);
   const [adminError, setAdminError] = useState('');
 
+  // Dispatch agent by bouquet
+  const [bouquetFilter, setBouquetFilter] = useState('Tous');
+  const [dispatchAgentChoice, setDispatchAgentChoice] = useState({});
+  const [dispatchDateChoice, setDispatchDateChoice] = useState({});
+  const [dispatchSlotChoice, setDispatchSlotChoice] = useState({});
+  const [dispatchLoadingId, setDispatchLoadingId] = useState(null);
+  const [dispatchFeedback, setDispatchFeedback] = useState({});
+
   const pendingPayments = clients.flatMap(c =>
     (c.paymentHistory || [])
       .filter(p => p.status === 'En attente')
-      .map(p => ({ ...p, clientName: c.name, ville: c.ville, commune: c.commune, quartier: c.quartier, avenue: c.avenue, clientId: c.id }))
+      .map(p => ({
+        ...p,
+        clientName: c.name,
+        ville: c.ville,
+        commune: c.commune,
+        quartier: c.quartier,
+        avenue: c.avenue,
+        clientId: c.id,
+        bouquetName: p.bouquetName || c.bouquetName,
+        bouquetPassages: p.bouquetPassages || c.bouquetPassages || BOUQUETS.find(b => b.id === (p.bouquetId || c.bouquetId))?.passages || ''
+      }))
   );
 
   const totalRevenueFC = clients.reduce((acc, c) => {
@@ -258,6 +276,10 @@ export default function AdminDashboard({
                     </div>
 
                     <div style={{ backgroundColor: '#F8FAF8', padding: '14px', borderRadius: '10px', fontSize: '0.88rem', marginBottom: '16px' }}>
+                      <div style={{ marginBottom: '6px', paddingBottom: '6px', borderBottom: '1px solid #E2E8F0', color: '#1B5E20' }}>
+                        🌿 Bouquet souscrit : <strong>{p.bouquetName || 'Non précisé'}</strong>
+                        {p.bouquetPassages && <span style={{ fontSize: '0.8rem', color: '#15803D', fontWeight: 700 }}> ({p.bouquetPassages})</span>}
+                      </div>
                       <div>Opérateur Mobile Money: <strong>{p.provider}</strong></div>
                       <div>Montant Transféré: <strong style={{ color: '#2E7D32' }}>{typeof p.amount === 'number' && p.amount > 0 ? `${p.amount.toLocaleString()} FC` : 'Contrat'}</strong></div>
                       <div>N° de Série Transaction: <code style={{ backgroundColor: '#E2E8F0', padding: '3px 8px', borderRadius: '4px', fontWeight: 700 }}>{p.serialNumber}</code></div>
@@ -418,9 +440,188 @@ export default function AdminDashboard({
         {activeTab === 'dispatch' && (
           <div>
             <div style={{ marginBottom: '24px' }}>
-              <h3 style={{ fontSize: '1.3rem', color: '#1B5E20', marginBottom: '6px' }}>📍 Carte Nationale & Affectation des Itinéraires aux Agents</h3>
-              <p style={{ fontSize: '0.88rem', color: '#64748B' }}>Attribuez les zones et communes de la RDC aux agents tricycles sur le terrain.</p>
+              <h3 style={{ fontSize: '1.3rem', color: '#1B5E20', marginBottom: '6px' }}>📍 Carte Nationale & Envoi des Agents selon le Bouquet</h3>
+              <p style={{ fontSize: '0.88rem', color: '#64748B' }}>Consultez le bouquet validé par chaque client et envoyez l'agent tricycle adapté à sa fréquence de passage.</p>
             </div>
+
+            {/* Dispatch clients by bouquet */}
+            <div className="eco-card" style={{ padding: '24px', borderRadius: '20px', marginBottom: '28px', backgroundColor: '#FFFFFF' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '18px' }}>
+                <div>
+                  <h4 style={{ fontSize: '1.12rem', color: '#0F172A', margin: 0 }}>
+                    🚚 Envoyer les Agents en fonction du Bouquet Client
+                  </h4>
+                  <p style={{ fontSize: '0.82rem', color: '#64748B', marginTop: '4px' }}>
+                    Sélectionnez un agent selon le bouquet souscrit (1x/semaine, 2x/semaine ou Contrat 6j/7) puis planifiez sa tournée.
+                  </p>
+                </div>
+
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {[
+                    { id: 'Tous', label: `Tous (${clients.length})` },
+                    ...BOUQUETS.map(b => ({
+                      id: b.id,
+                      label: `${b.name} (${clients.filter(c => c.bouquetId === b.id).length})`
+                    }))
+                  ].map(f => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setBouquetFilter(f.id)}
+                      className={`btn ${bouquetFilter === f.id ? 'btn-primary' : 'btn-outline'}`}
+                      style={{ padding: '6px 12px', fontSize: '0.78rem', borderRadius: '20px' }}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '16px' }}>
+                {clients
+                  .filter(c => bouquetFilter === 'Tous' || c.bouquetId === bouquetFilter)
+                  .map(c => {
+                    const bObj = BOUQUETS.find(b => b.id === c.bouquetId);
+                    const bouquetValidated = Boolean(
+                      c.bouquetValidated ||
+                      c.status === 'Actif' ||
+                      c.status === 'En attente de validation Admin' ||
+                      c.status === 'Bouquet validé — En attente de paiement'
+                    );
+                    const matchedZoneAgent = agents.find(a =>
+                      a.quartiersAssigned && (
+                        a.quartiersAssigned.includes(c.commune) ||
+                        a.quartiersAssigned.includes(c.quartier) ||
+                        a.quartiersAssigned.includes(c.ville)
+                      )
+                    );
+                    const selectedAgentId =
+                      dispatchAgentChoice[c.id] ||
+                      c.assignedAgentId ||
+                      matchedZoneAgent?.id ||
+                      agents[0]?.id ||
+                      '';
+                    const todayStr = new Date().toISOString().split('T')[0];
+                    const selectedDate = dispatchDateChoice[c.id] || todayStr;
+                    const selectedSlot = dispatchSlotChoice[c.id] || '08:00 - 11:30';
+                    const isSending = dispatchLoadingId === c.id;
+
+                    return (
+                      <div key={c.id} style={{
+                        padding: '18px',
+                        borderRadius: '14px',
+                        border: bouquetValidated ? '1.5px solid #BBF7D0' : '1px solid #E2E8F0',
+                        backgroundColor: bouquetValidated ? '#F8FAF8' : '#FFFFFF'
+                      }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', marginBottom: '10px' }}>
+                          <div>
+                            <div style={{ fontWeight: 800, fontSize: '1rem', color: '#0F172A' }}>{c.name}</div>
+                            <div style={{ fontSize: '0.78rem', color: '#64748B' }}>
+                              📍 {c.ville || 'Kinshasa'} — {c.commune || 'N/A'} • {c.quartier}, {c.avenue} ({c.parcelleNo})
+                            </div>
+                          </div>
+                          <span className={`badge ${bouquetValidated ? 'badge-active' : 'badge-pending'}`} style={{ fontSize: '0.72rem', whiteSpace: 'nowrap' }}>
+                            {bouquetValidated ? '✅ Bouquet validé' : '⏳ Non validé'}
+                          </span>
+                        </div>
+
+                        <div style={{
+                          padding: '10px 12px',
+                          borderRadius: '10px',
+                          backgroundColor: '#E8F5E9',
+                          border: '1px solid #C8E6C9',
+                          marginBottom: '12px',
+                          fontSize: '0.84rem'
+                        }}>
+                          <div style={{ fontWeight: 800, color: '#1B5E20' }}>
+                            🌿 {c.bouquetName || bObj?.name || 'Moyen Bouquet'} — {bObj?.priceFormatted || ''}
+                          </div>
+                          <div style={{ fontSize: '0.8rem', color: '#166534', fontWeight: 700, marginTop: '2px' }}>
+                            📅 Fréquence : {c.bouquetPassages || bObj?.passages || '2 passages par semaine'}
+                          </div>
+                          <div style={{ fontSize: '0.76rem', color: '#475569', marginTop: '2px' }}>
+                            Statut compte : <strong>{c.status}</strong>
+                            {c.assignedAgentName && <> • Agent actuel : <strong>{c.assignedAgentName}</strong></>}
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          <select
+                            className="form-select"
+                            style={{ fontSize: '0.84rem', padding: '8px 10px' }}
+                            value={selectedAgentId}
+                            onChange={(e) => setDispatchAgentChoice(prev => ({ ...prev, [c.id]: e.target.value }))}
+                          >
+                            {agents.map(agt => (
+                              <option key={agt.id} value={agt.id}>
+                                {agt.name} ({agt.tricycleNo}) — {agt.quartiersAssigned?.join(', ') || 'Toutes zones'}
+                              </option>
+                            ))}
+                          </select>
+
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                            <input
+                              type="date"
+                              className="form-input"
+                              style={{ fontSize: '0.82rem', padding: '7px 10px' }}
+                              value={selectedDate}
+                              onChange={(e) => setDispatchDateChoice(prev => ({ ...prev, [c.id]: e.target.value }))}
+                            />
+                            <select
+                              className="form-select"
+                              style={{ fontSize: '0.82rem', padding: '7px 10px' }}
+                              value={selectedSlot}
+                              onChange={(e) => setDispatchSlotChoice(prev => ({ ...prev, [c.id]: e.target.value }))}
+                            >
+                              <option value="08:00 - 11:30">08:00 - 11:30</option>
+                              <option value="11:30 - 15:00">11:30 - 15:00</option>
+                              <option value="15:00 - 18:00">15:00 - 18:00</option>
+                            </select>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={!selectedAgentId || !onDispatchAgent || isSending}
+                            onClick={async () => {
+                              setDispatchLoadingId(c.id);
+                              try {
+                                const res = await onDispatchAgent({
+                                  clientId: c.id,
+                                  agentId: selectedAgentId,
+                                  date: selectedDate,
+                                  timeSlot: selectedSlot
+                                });
+                                if (res?.assignedAgent) {
+                                  setDispatchFeedback(prev => ({
+                                    ...prev,
+                                    [c.id]: `✅ ${res.assignedAgent.name} envoyé pour ${res.bouquetName} (${res.bouquetPassages})`
+                                  }));
+                                  setTimeout(() => {
+                                    setDispatchFeedback(prev => ({ ...prev, [c.id]: '' }));
+                                  }, 4000);
+                                }
+                              } finally {
+                                setDispatchLoadingId(null);
+                              }
+                            }}
+                            className="btn btn-primary"
+                            style={{ width: '100%', padding: '9px 12px', fontSize: '0.85rem', fontWeight: 700 }}
+                          >
+                            <Send size={14} /> {isSending ? 'Envoi en cours...' : "Envoyer l'Agent selon le Bouquet"}
+                          </button>
+
+                          {dispatchFeedback[c.id] && (
+                            <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#15803D', marginTop: '2px' }}>
+                              {dispatchFeedback[c.id]}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+
             <div style={{ marginBottom: '28px' }}>
               <InteractiveMap passages={passages} role="admin" />
             </div>
@@ -508,15 +709,23 @@ export default function AdminDashboard({
                   <tr style={{ backgroundColor: '#F8FAF8', borderBottom: '1px solid #E2E8F0', fontSize: '0.78rem', color: '#64748B', textTransform: 'uppercase' }}>
                     <th style={{ padding: '14px', textAlign: 'left' }}>Client</th>
                     <th style={{ padding: '14px', textAlign: 'left' }}>Localisation RDC</th>
-                    <th style={{ padding: '14px', textAlign: 'left' }}>Bouquet</th>
-                    <th style={{ padding: '14px', textAlign: 'left' }}>Statut</th>
+                    <th style={{ padding: '14px', textAlign: 'left' }}>Bouquet & Fréquence</th>
+                    <th style={{ padding: '14px', textAlign: 'left' }}>Statut & Agent</th>
                     <th style={{ padding: '14px', textAlign: 'left' }}>Date Début</th>
                     <th style={{ padding: '14px', textAlign: 'left' }}>Date Fin / Échéance</th>
                     <th style={{ padding: '14px', textAlign: 'center' }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {clients.map(c => (
+                  {clients.map(c => {
+                    const bObj = BOUQUETS.find(b => b.id === c.bouquetId);
+                    const isBouquetValidated = Boolean(
+                      c.bouquetValidated ||
+                      c.status === 'Actif' ||
+                      c.status === 'En attente de validation Admin' ||
+                      c.status === 'Bouquet validé — En attente de paiement'
+                    );
+                    return (
                     <tr key={c.id} style={{ borderBottom: '1px solid #F1F5F9', fontSize: '0.88rem' }}>
                       <td style={{ padding: '14px', fontWeight: 700, color: '#0F172A' }}>
                         {c.name}
@@ -525,9 +734,29 @@ export default function AdminDashboard({
                       <td style={{ padding: '14px' }}>
                         <span style={{ fontWeight: 600, color: '#2E7D32' }}>{c.ville || 'Kinshasa'}</span> / {c.commune || 'N/A'} — {c.quartier}, {c.avenue} ({c.parcelleNo})
                       </td>
-                      <td style={{ padding: '14px', fontWeight: 600 }}>{c.bouquetName}</td>
+                      <td style={{ padding: '14px', fontWeight: 600 }}>
+                        <div style={{ color: '#1B5E20', fontWeight: 800 }}>{c.bouquetName || bObj?.name || 'Moyen Bouquet'}</div>
+                        <div style={{ fontSize: '0.76rem', color: '#64748B' }}>{c.bouquetPassages || bObj?.passages || ''}</div>
+                        <span style={{
+                          display: 'inline-block',
+                          marginTop: '3px',
+                          fontSize: '0.7rem',
+                          fontWeight: 700,
+                          padding: '2px 7px',
+                          borderRadius: '6px',
+                          backgroundColor: isBouquetValidated ? '#DCFCE7' : '#FEF3C7',
+                          color: isBouquetValidated ? '#166534' : '#92400E'
+                        }}>
+                          {isBouquetValidated ? '✅ Validé par client' : '⏳ Non validé'}
+                        </span>
+                      </td>
                       <td style={{ padding: '14px' }}>
                         <span className={`badge ${c.status === 'Actif' ? 'badge-active' : 'badge-pending'}`}>{c.status}</span>
+                        {c.assignedAgentName && (
+                          <div style={{ fontSize: '0.74rem', color: '#1B5E20', fontWeight: 700, marginTop: '4px' }}>
+                            🚚 {c.assignedAgentName}
+                          </div>
+                        )}
                       </td>
                       <td style={{ padding: '14px', color: '#15803D', fontWeight: 600 }}>{c.subscriptionStartDate || 'En attente'}</td>
                       <td style={{ padding: '14px', color: '#B45309', fontWeight: 600 }}>{c.subscriptionExpires || 'En attente'}</td>
@@ -545,7 +774,8 @@ export default function AdminDashboard({
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
